@@ -6,88 +6,6 @@ BEX（Boundary Explorer）是一个探索 Android 能力边界的 Agent 应用�
 
 这是一个用于探索 Android Agent 能力边界的 Kotlin 应用。第一阶段重点是在普通第三方应用权限内，让 Agent 尽可能使用 Android 公开 API 和用户授权能力完成操作，并清楚呈现操作结果与系统限制。
 
-## 项目目录结构
-
-```text
-.
-├─ app/                              Android 应用模块
-│  ├─ build.gradle.kts               应用包名、SDK 版本和模块构建设置
-│  └─ src/main/
-│     ├─ AndroidManifest.xml         应用名称、图标、入口组件和权限声明
-│     ├─ java/com/agentlab/bex/      Kotlin/Java 源码（目录名 java 也用于 Kotlin）
-│     │  └─ MainActivity.kt          当前启动页面
-│     └─ res/                        Android 图片、颜色等应用资源
-│        ├─ drawable/                启动图标的矢量前景
-│        ├─ mipmap-anydpi-v26/        Android 自适应启动图标
-│        └─ values/                  颜色等 XML 值
-├─ assets/branding/                  设计源文件；当前 SVG 不会自动打进 APK
-├─ gradle/wrapper/                   Gradle Wrapper 版本配置和启动程序
-├─ .gradle/、.kotlin/                构建工具生成的缓存，不手动编辑
-├─ app/build/、build/                构建输出和中间文件，不手动编辑
-├─ settings.gradle.kts               项目名称、模块清单和仓库地址
-├─ build.gradle.kts                  根项目使用的构建插件版本
-├─ gradle.properties                 Gradle 全局构建选项
-├─ gradle/libs.versions.toml         第三方依赖版本目录，目前尚未配置依赖
-├─ gradlew.bat、gradlew              Windows 和类 Unix 系统的 Wrapper 启动脚本
-├─ check-environment.bat             Windows 编译环境检查脚本
-├─ README.md                         项目说明和开发指南
-├─ .gitignore                        Git 忽略规则
-└─ .gitattributes                    Git 文件格式规则
-```
-
-### 常见文件的作用
-
-- `MainActivity.kt`：当前应用启动后显示的页面。Android 系统会根据 Manifest 中的启动声明打开它。
-- `AndroidManifest.xml`：声明应用组件、桌面名称、图标和所需权限。新增 Android 组件或权限时通常要检查这里。
-- `app/build.gradle.kts`：设置 `applicationId`（安装到手机上的应用标识）、`namespace`（代码和资源使用的命名空间）、最低系统版本及编译版本。
-- `settings.gradle.kts`：告诉 Gradle 项目由哪些模块组成；目前只有 `app`。
-- 根目录 `build.gradle.kts`：固定 Android Gradle Plugin 版本；模块自己的构建细节放在 `app/build.gradle.kts`。
-- `gradle/wrapper/` 和 `gradlew.bat`：让项目使用仓库固定的 Gradle 版本，不依赖电脑上另装的 Gradle。
-- `res/`：Android 编译识别的应用资源。需要显示在应用中的图标、颜色、文字等放在这里。
-- `assets/branding/bex-logo.svg`：可编辑的 SVG 矢量原稿；启动器使用的是 `res/` 里的 Android 图标资源。
-- `.git/`：Git 自己维护的版本记录，不要手动修改。`build/` 和缓存目录可由构建重新生成，也不应提交。
-
-## Android 代码风格与目录约定
-
-### 编码原则
-
-1. **职责清楚**：一个类或文件专注一件事。Activity 负责接入 Android 生命周期和显示界面，不把 Agent 执行、权限决策、文件存储都塞进 Activity。
-2. **权限在代码里把关**：每个工具都明确注册、校验参数，并在执行前检查 Android 权限；不能只靠提示词要求模型“不要越权”。有影响的操作向用户说明并取得所需授权。
-3. **状态和界面分开**：界面展示状态并传递用户操作；Agent 运行逻辑、Android 系统调用和数据保存分别由各自组件负责。不要把需要长期保存的数据只放在 Activity 变量里，因为系统可能销毁并重建 Activity。
-4. **按需分层**：先采用 UI 和 data 两个基本边界；只有业务逻辑变复杂或需要复用时，再增加 domain/use case 层。不要为了看起来“架构完整”而预先创建大量空类和目录。
-5. **异步工作不阻塞界面**：网络、文件和耗时系统操作不能卡住主线程；后续引入协程时，使用受生命周期管理的协程作用域，并向界面返回明确的进行中、成功或失败状态。
-6. **失败要说清楚**：区分用户未授权、系统不支持、用户取消和真正错误；不给失败操作伪造成功结果，也不静默忽略错误。
-
-这与 Android 官方建议的关注点分离、UI/data 分层相符；domain 层按复杂度选用，而非强制添加。[Android 应用架构指南](https://developer.android.com/topic/architecture) · [Kotlin 编码约定](https://kotlinlang.org/docs/coding-conventions.html)
-
-### 命名约定
-
-- 包名全部小写，并与磁盘目录对应：`com.agentlab.bex.agent.tools` 对应 `com/agentlab/bex/agent/tools/`。
-- 类和对象用大驼峰：`MainActivity`、`ToolRegistry`；Kotlin 文件名通常与主要类名一致，例如 `ToolRegistry.kt`。
-- 函数、变量和属性用小驼峰：`registerTool()`、`permissionState`。
-- 常量用大写字母和下划线：`DEFAULT_TIMEOUT_MS`。
-- 名称表达具体用途；避免用 `Utils`、`Manager` 这类看不出职责的泛称。
-
-### 随项目成长的源码目录建议
-
-目前应用只有一个启动页面，保持简单即可。功能增加后，可在 `app/src/main/java/com/agentlab/bex/` 下逐步按职责整理：
-
-```text
-com/agentlab/bex/
-├─ ui/                  页面、界面状态和界面事件
-│  ├─ home/
-│  └─ capabilities/
-├─ agent/               Agent 编排和上下文管理
-│  ├─ runtime/
-│  ├─ context/
-│  └─ tools/             明确注册的 Agent 工具
-├─ data/                本地存储和 Repository（数据访问入口）
-├─ platform/            Android 系统 API、权限和设备能力适配
-└─ core/                多处共用的小型基础类型和结果类型
-```
-
-新功能先放在对应职责目录；只有不同功能确实共享实现时才提取到 `core/`。一个 Gradle `app` 模块足够开始，等代码边界和依赖关系稳定后再考虑拆成多个 Gradle 模块。`domain/` 也只在复杂业务规则需要复用时添加。
-
 ## 项目原则：应用本体与可选环境分开
 
 应用安装包只包含 Agent 本体和运行它必需的内容，不预先塞入大型 Linux rootfs、模型或其他可选运行环境。需要额外环境或资源时，由用户按需选择是否下载和安装；未选择时，不在后台自动下载。下载前应说明资源用途、大小和来源，并提供查看、移除与重新安装的方式。
@@ -239,3 +157,85 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 - [AGP 内置 Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin)
 - [Android CLI 下载](https://developer.android.com/tools/agents/android-cli/download)
 - [Android SDK 环境变量](https://developer.android.com/tools/variables)
+
+## 项目目录结构
+
+```text
+.
+├─ app/                              Android 应用模块
+│  ├─ build.gradle.kts               应用包名、SDK 版本和模块构建设置
+│  └─ src/main/
+│     ├─ AndroidManifest.xml         应用名称、图标、入口组件和权限声明
+│     ├─ java/com/agentlab/bex/      Kotlin/Java 源码（目录名 java 也用于 Kotlin）
+│     │  └─ MainActivity.kt          当前启动页面
+│     └─ res/                        Android 图片、颜色等应用资源
+│        ├─ drawable/                启动图标的矢量前景
+│        ├─ mipmap-anydpi-v26/        Android 自适应启动图标
+│        └─ values/                  颜色等 XML 值
+├─ assets/branding/                  设计源文件；当前 SVG 不会自动打进 APK
+├─ gradle/wrapper/                   Gradle Wrapper 版本配置和启动程序
+├─ .gradle/、.kotlin/                构建工具生成的缓存，不手动编辑
+├─ app/build/、build/                构建输出和中间文件，不手动编辑
+├─ settings.gradle.kts               项目名称、模块清单和仓库地址
+├─ build.gradle.kts                  根项目使用的构建插件版本
+├─ gradle.properties                 Gradle 全局构建选项
+├─ gradle/libs.versions.toml         第三方依赖版本目录，目前尚未配置依赖
+├─ gradlew.bat、gradlew              Windows 和类 Unix 系统的 Wrapper 启动脚本
+├─ check-environment.bat             Windows 编译环境检查脚本
+├─ README.md                         项目说明和开发指南
+├─ .gitignore                        Git 忽略规则
+└─ .gitattributes                    Git 文件格式规则
+```
+
+### 常见文件的作用
+
+- `MainActivity.kt`：当前应用启动后显示的页面。Android 系统会根据 Manifest 中的启动声明打开它。
+- `AndroidManifest.xml`：声明应用组件、桌面名称、图标和所需权限。新增 Android 组件或权限时通常要检查这里。
+- `app/build.gradle.kts`：设置 `applicationId`（安装到手机上的应用标识）、`namespace`（代码和资源使用的命名空间）、最低系统版本及编译版本。
+- `settings.gradle.kts`：告诉 Gradle 项目由哪些模块组成；目前只有 `app`。
+- 根目录 `build.gradle.kts`：固定 Android Gradle Plugin 版本；模块自己的构建细节放在 `app/build.gradle.kts`。
+- `gradle/wrapper/` 和 `gradlew.bat`：让项目使用仓库固定的 Gradle 版本，不依赖电脑上另装的 Gradle。
+- `res/`：Android 编译识别的应用资源。需要显示在应用中的图标、颜色、文字等放在这里。
+- `assets/branding/bex-logo.svg`：可编辑的 SVG 矢量原稿；启动器使用的是 `res/` 里的 Android 图标资源。
+- `.git/`：Git 自己维护的版本记录，不要手动修改。`build/` 和缓存目录可由构建重新生成，也不应提交。
+
+## Android 代码风格与目录约定
+
+### 编码原则
+
+1. **职责清楚**：一个类或文件专注一件事。Activity 负责接入 Android 生命周期和显示界面，不把 Agent 执行、权限决策、文件存储都塞进 Activity。
+2. **权限在代码里把关**：每个工具都明确注册、校验参数，并在执行前检查 Android 权限；不能只靠提示词要求模型“不要越权”。有影响的操作向用户说明并取得所需授权。
+3. **状态和界面分开**：界面展示状态并传递用户操作；Agent 运行逻辑、Android 系统调用和数据保存分别由各自组件负责。不要把需要长期保存的数据只放在 Activity 变量里，因为系统可能销毁并重建 Activity。
+4. **按需分层**：先采用 UI 和 data 两个基本边界；只有业务逻辑变复杂或需要复用时，再增加 domain/use case 层。不要为了看起来“架构完整”而预先创建大量空类和目录。
+5. **异步工作不阻塞界面**：网络、文件和耗时系统操作不能卡住主线程；后续引入协程时，使用受生命周期管理的协程作用域，并向界面返回明确的进行中、成功或失败状态。
+6. **失败要说清楚**：区分用户未授权、系统不支持、用户取消和真正错误；不给失败操作伪造成功结果，也不静默忽略错误。
+
+这与 Android 官方建议的关注点分离、UI/data 分层相符；domain 层按复杂度选用，而非强制添加。[Android 应用架构指南](https://developer.android.com/topic/architecture) · [Kotlin 编码约定](https://kotlinlang.org/docs/coding-conventions.html)
+
+### 命名约定
+
+- 包名全部小写，并与磁盘目录对应：`com.agentlab.bex.agent.tools` 对应 `com/agentlab/bex/agent/tools/`。
+- 类和对象用大驼峰：`MainActivity`、`ToolRegistry`；Kotlin 文件名通常与主要类名一致，例如 `ToolRegistry.kt`。
+- 函数、变量和属性用小驼峰：`registerTool()`、`permissionState`。
+- 常量用大写字母和下划线：`DEFAULT_TIMEOUT_MS`。
+- 名称表达具体用途；避免用 `Utils`、`Manager` 这类看不出职责的泛称。
+
+### 随项目成长的源码目录建议
+
+目前应用只有一个启动页面，保持简单即可。功能增加后，可在 `app/src/main/java/com/agentlab/bex/` 下逐步按职责整理：
+
+```text
+com/agentlab/bex/
+├─ ui/                  页面、界面状态和界面事件
+│  ├─ home/
+│  └─ capabilities/
+├─ agent/               Agent 编排和上下文管理
+│  ├─ runtime/
+│  ├─ context/
+│  └─ tools/             明确注册的 Agent 工具
+├─ data/                本地存储和 Repository（数据访问入口）
+├─ platform/            Android 系统 API、权限和设备能力适配
+└─ core/                多处共用的小型基础类型和结果类型
+```
+
+新功能先放在对应职责目录；只有不同功能确实共享实现时才提取到 `core/`。一个 Gradle `app` 模块足够开始，等代码边界和依赖关系稳定后再考虑拆成多个 Gradle 模块。`domain/` 也只在复杂业务规则需要复用时添加。
