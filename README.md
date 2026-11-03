@@ -6,6 +6,7 @@ BEX（Boundary Explorer）是一个探索 Android 能力边界的 Agent 应用�
 
 这是一个用于探索 Android Agent 能力边界的 Kotlin 应用。第一阶段重点是在普通第三方应用权限内，让 Agent 尽可能使用 Android 公开 API 和用户授权能力完成操作，并清楚呈现操作结果与系统限制。
 
+
 ## 项目原则：应用本体与可选环境分开
 
 应用安装包只包含 Agent 本体和运行它必需的内容，不预先塞入大型 Linux rootfs、模型或其他可选运行环境。需要额外环境或资源时，由用户按需选择是否下载和安装；未选择时，不在后台自动下载。下载前应说明资源用途、大小和来源，并提供查看、移除与重新安装的方式。
@@ -142,12 +143,12 @@ adb --version && adb devices -l
 ```cmd
 gradlew.bat :app:assembleDebug
 adb install -r app\build\outputs\apk\debug\app-debug.apk
-adb shell am start -n com.agentlab.bex/.MainActivity
+adb shell am start -n com.agentlab.bex/.layer01_execution.MainActivity
 ```
 或者直接运行：
 
 ```cmd
-gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app-debug.apk && adb shell am start -n com.agentlab.bex/.MainActivity
+gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app-debug.apk && adb shell am start -n com.agentlab.bex/.layer01_execution.MainActivity
 ```
 
 ## 官方兼容资料
@@ -157,3 +158,122 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 - [AGP 内置 Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin)
 - [Android CLI 下载](https://developer.android.com/tools/agents/android-cli/download)
 - [Android SDK 环境变量](https://developer.android.com/tools/variables)
+
+## 项目目录结构
+
+```text
+.
+├─ app/                              Android 应用模块
+│  ├─ build.gradle.kts               应用包名、SDK 版本和模块构建设置
+│  └─ src/main/
+│     ├─ AndroidManifest.xml         应用名称、图标、入口组件和权限声明
+│     ├─ java/com/agentlab/bex/      Kotlin 源码，按下方七层分包
+│     │  ├─ layer01_execution/       应用入口和各层之间的明确调度
+│     │  ├─ layer02_ui/chat/         对话界面
+│     │  ├─ layer03_androidapi/      Android 系统 API 封装
+│     │  ├─ layer04_agent/           Agent 调度
+│     │  ├─ layer05_common/          公共数据类型和方法
+│     │  └─ layer07_storage/         SQLite 数据存取
+│     └─ res/                        应用文字、颜色、图片和多语言资源
+│        ├─ drawable/                启动图标的矢量前景
+│        ├─ mipmap-anydpi-v26/        Android 自适应启动图标
+│        ├─ values/                  默认语言和颜色
+│        └─ values-en/               英文界面文字
+├─ assets/branding/                  BEX 图标矢量原稿
+├─ assets/architecture/              README 使用的架构图矢量原稿
+├─ gradle/wrapper/                   Gradle Wrapper 版本配置和启动程序
+├─ .gradle/、.kotlin/                构建工具生成的缓存，不手动编辑
+├─ app/build/、build/                构建输出和中间文件，不手动编辑
+├─ settings.gradle.kts               项目名称、模块清单和仓库地址
+├─ build.gradle.kts                  根项目使用的构建插件版本
+├─ gradle.properties                 Gradle 全局构建选项
+├─ gradle/libs.versions.toml         第三方依赖版本目录，目前尚未配置依赖
+├─ gradlew.bat、gradlew              Windows 和类 Unix 系统的 Wrapper 启动脚本
+├─ check-environment.bat             Windows 编译环境检查脚本
+├─ README.md                         项目说明和开发指南
+├─ .gitignore                        Git 忽略规则
+└─ .gitattributes                    Git 文件格式规则
+```
+
+### 常见文件的作用
+
+- `layer01_execution/BexApplication.kt`：进程级组装入口，创建各层共享的执行运行时。
+- `layer01_execution/MainActivity.kt`：UI 入口；订阅执行状态并把用户操作转为命令。
+- `layer01_execution/ExecutionRuntime.kt`：统一接收命令、推进任务状态、调度 Agent 和存储，并发布状态快照。
+- `layer01_execution/ExecutionCommand.kt`：定义其他入口提交给执行层的明确命令和来源。
+- `layer02_ui/chat/ChatScreen.kt`：显示对话和任务状态；不直接访问 Agent 或 SQLite。
+- `layer04_agent/AgentScheduler.kt`：决定如何处理一条用户消息；当前用本地规则演示，尚未连接 AI 模型。
+- `layer03_androidapi/DeviceInfoApi.kt`：封装 Android 设备信息 API，当前供 Agent 调度层演示调用。
+- `layer07_storage/ChatStorage.kt`：使用 SQLite 保存聊天记录和任务来源、状态、时间及失败摘要；数据库版本升级会保留已有聊天记录。
+- `layer05_common/model/ChatModels.kt`、`layer05_common/methods/ChatInputRules.kt`：多个层共用的数据类型、执行来源、任务状态和输入处理方法。
+- `AndroidManifest.xml`：声明应用组件、桌面名称、图标和所需权限。新增 Android 组件或权限时通常要检查这里。
+- `app/build.gradle.kts`：设置 `applicationId`（安装到手机上的应用标识）、`namespace`（代码和资源使用的命名空间）、最低系统版本及编译版本。
+- `settings.gradle.kts`：告诉 Gradle 项目由哪些模块组成；目前只有 `app`。
+- 根目录 `build.gradle.kts`：固定 Android Gradle Plugin 版本；模块自己的构建细节放在 `app/build.gradle.kts`。
+- `gradle/wrapper/` 和 `gradlew.bat`：让项目使用仓库固定的 Gradle 版本，不依赖电脑上另装的 Gradle。
+- `res/`：Android 编译识别的应用资源。需要显示在应用中的图标、颜色、文字等放在这里。
+- `assets/branding/bex-logo.svg`：可编辑的 SVG 矢量原稿；启动器使用的是 `res/` 里的 Android 图标资源。
+- `assets/architecture/bex-architecture.svg`：七层架构图，嵌入在本 README 的架构说明中。
+- `.git/`：Git 自己维护的版本记录，不要手动修改。`build/` 和缓存目录可由构建重新生成，也不应提交。
+
+## Android 代码风格与目录约定
+
+### 编码原则
+
+1. **执行层是应用命令入口和总线**：负责创建对象、安排调用顺序、连接需要协作的层。UI、Worker、Receiver 等入口都提交明确命令；每次跨层调用都由明确的业务流程发起。
+2. **UI 层只负责交互**：显示执行层发布的状态、接收输入并提交命令；不直接读数据库，也不直接操作 Android 系统 API。
+3. **Android API 封装层包装系统能力**：集中调用 Android 提供的 API，并通过明确的方法暴露能力。
+4. **Agent 调度层与 Android API 层平级**：Agent 决定调用哪项能力，只通过明确传入的接口访问 Android API。
+5. **公共方法层只放真正共用的内容**：集中公共数据类型、自定义通用方法和第三方库封装；单个功能独有的逻辑留在所属层。
+6. **资源层统一管理用户可见内容**：文字放入 Android `res/values/strings.xml`，其他语言使用 `values-en/strings.xml` 等目录；图片、颜色和固定媒体也放在 `res/` 对应资源目录。
+7. **存储层统一访问 SQLite**：表结构和读写代码集中在 storage；其他层通过明确的方法读写，不直接拼 SQL 或持有数据库连接。
+
+通用约定：Activity 不保存长期状态，因为 Android 可能销毁并重建它；网络、文件或耗时任务不能卡住界面；权限拒绝、系统不支持、用户取消和真正错误分别处理，不伪报成功。
+
+这套分层落实关注点分离；Kotlin 命名和文件组织遵循 [Kotlin 编码约定](https://kotlinlang.org/docs/coding-conventions.html)。
+
+### 命名约定
+
+- 包名全部小写，并与磁盘目录对应：`com.agentlab.bex.layer04_agent.tools` 对应 `com/agentlab/bex/layer04_agent/tools/`。
+- 类和对象用大驼峰：`MainActivity`、`ToolRegistry`；Kotlin 文件名通常与主要类名一致，例如 `ToolRegistry.kt`。
+- 函数、变量和属性用小驼峰：`registerTool()`、`permissionState`。
+- 常量用大写字母和下划线：`DEFAULT_TIMEOUT_MS`。
+- 名称表达具体用途；避免用 `Utils`、`Manager` 这类看不出职责的泛称。
+
+### 当前源码分层
+
+在 `app/src/main/java/com/agentlab/bex/` 下，当前按指定的职责和顺序分层：
+
+1. `layer01_execution/`：应用进程入口、命令分发和任务状态推进。
+2. `layer02_ui/`：对话界面。
+3. `layer03_androidapi/`：Android 底层 API 封装。
+4. `layer04_agent/`：Agent 调度，与 `layer03_androidapi/` 平级。
+5. `layer05_common/`：公共模型、方法和外部库封装。
+6. `app/src/main/res/`：文字、图片、颜色、媒体和多语言资源。Android 要求资源目录位于 `java/` 源码目录之外。
+7. `layer07_storage/`：SQLite 存储。
+
+目录名前缀 `layer01_` 等用于让 IDE 按顺序排列。它们也是合法的 Kotlin 包名组成部分；应用安装包标识仍为 `com.agentlab.bex`。资源目录名 `res` 由 Android 固定，不能加数字前缀。
+
+## 当前架构思路
+
+BEX 按职责分为七层，并按层级编号命名源码目录，便于在 IDE 中查看。编号代表职责顺序，不代表允许随意跨层调用。
+
+1. **执行层**：应用入口和流程总线。负责组装各层并协调一次任务；它可以访问各层，但每条跨层调用都必须由明确流程发起。
+2. **UI 层**：显示状态、收集输入，并把用户动作交给执行层；不直接访问 Agent、Android API 或 SQLite。
+3. **Android API 封装层**：集中封装 Android 系统提供的能力，并明确每个接口需要的权限和系统条件。
+4. **Agent 调度层**：接收执行层交来的任务，决定是否调用工具。它与 Android API 封装层平级，只能通过显式提供的接口调用能力，不直接任意访问系统资源。
+5. **公共方法层**：放多个层共同使用的数据类型、自定义通用方法和第三方库封装；单一功能的代码留在所属层。
+6. **资源层**：集中管理界面文字、图片、固定媒体和多语言资源。Android 要求这些资源放在 `app/src/main/res/`，而不是 Kotlin 源码目录中。
+7. **存储层**：统一通过 SQLite 管理聊天记录及后续需要持久化的数据，其他层不直接操作数据库。
+
+![BEX 七层架构图](assets/architecture/bex-architecture.svg)
+
+### 谁推进任务和状态
+
+任务由执行层推进，不由 UI 推进。`BexApplication` 在应用进程启动时创建共享的 `ExecutionRuntime`。UI、后台 Worker、通知操作或其他已授权入口都向它提交明确的命令；它负责串起校验、Agent 调度、Android API 和 SQLite。
+
+UI 是一个输入入口和状态显示器：它发送命令，并观察执行层发布的 `ExecutionSnapshot`。任务状态和聊天记录保存在 SQLite；Activity 关闭或重建后，UI 可以重新读取当前状态。Activity 不持有任务本身，也不直接访问 Agent 或数据库。
+
+当前已接入 UI 入口，其他输入源尚未接线。未来 WorkManager Worker 或通知入口应提交同一种执行命令，不能通过启动 UI 来执行后台任务。`ExecutionRuntime` 目前提供后台命令队列和完成句柄，但进程内队列本身不持久；需要跨进程重启可靠执行时，必须先将工作交给 WorkManager。Android 推荐 WorkManager 执行可延迟、需可靠重试或跨重启的后台任务；仅在确实要求精确时刻触发用户可见功能时才使用精确闹钟。[WorkManager 任务调度](https://developer.android.com/develop/background-work/background-tasks/persistent) · [Android 闹钟](https://developer.android.com/develop/background-work/services/alarms)
+
+当前对话流程：UI 提交 `SubmitAgentMessage` → 执行层创建并推进任务状态 → 保存用户消息 → 调用 Agent 调度层 → 必要时通过 Android API 封装层读取设备信息 → 保存回复和最终状态 → 向 UI 发布快照。普通消息仍只返回本地演示文案，尚未接入 AI 模型。
