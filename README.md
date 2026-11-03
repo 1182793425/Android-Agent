@@ -277,3 +277,13 @@ UI 是一个输入入口和状态显示器：它发送命令，并观察执行�
 当前已接入 UI 入口，其他输入源尚未接线。未来 WorkManager Worker 或通知入口应提交同一种执行命令，不能通过启动 UI 来执行后台任务。`ExecutionRuntime` 目前提供后台命令队列和完成句柄，但进程内队列本身不持久；需要跨进程重启可靠执行时，必须先将工作交给 WorkManager。Android 推荐 WorkManager 执行可延迟、需可靠重试或跨重启的后台任务；仅在确实要求精确时刻触发用户可见功能时才使用精确闹钟。[WorkManager 任务调度](https://developer.android.com/develop/background-work/background-tasks/persistent) · [Android 闹钟](https://developer.android.com/develop/background-work/services/alarms)
 
 当前对话流程：UI 提交 `SubmitAgentMessage` → 执行层创建并推进任务状态 → 保存用户消息 → 调用 Agent 调度层 → 必要时通过 Android API 封装层读取设备信息 → 保存回复和最终状态 → 向 UI 发布快照。普通消息仍只返回本地演示文案，尚未接入 AI 模型。
+
+## 全局界面设计规范
+
+- 全局界面统一使用 Jetpack Compose 和 Material 3，遵循 Google 的 [Material Design 3 设计规范](https://m3.material.io/)。
+- 优先采用标准组件；没有明确要求时，不额外创建自定义组件。
+- 界面布局需考虑全面屏安全边距，以及输入法显示时输入区的避让与滚动。
+
+## AI 协作与测试约定
+
+默认由 AI 修改代码和文档。**没有开发者的明确要求，AI 只执行编译，成功即可，不进行后续 USB/ADB 安装、启动、截图或实机测试。 USB 实机测试由开发者自行完成。** 只有开发者明确要求 AI 协助相应动作时，AI 才执行授权范围内的操作；修改完成后应如实说明尚未编译或实机验证。

@@ -1,20 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BEX</string>
-    <string name="chat_title">BEX 对话</string>
-    <string name="chat_empty">开始和 BEX 对话。输入 /device 可查看设备信息。</string>
-    <string name="chat_input_hint">输入消息</string>
+    <string name="chat_title">BEX</string>
+    <string name="chat_welcome_title">有什么可以帮你？</string>
+    <string name="chat_input_hint">发消息给 BEX…</string>
     <string name="chat_send">发送</string>
-    <string name="chat_user_message">我：%1$s</string>
-    <string name="chat_agent_message">BEX：%1$s</string>
-    <string name="agent_demo_reply">这是本地演示回复，尚未接入 AI 模型。试试输入 /device。</string>
-    <string name="agent_device_info_reply">设备：%1$s %2$s\nAndroid：%3$s（API %4$d）</string>
-    <string name="agent_execution_failed">这项操作没有完成，请稍后重试。</string>
-    <string name="execution_status_idle">就绪</string>
-    <string name="execution_status_pending">等待执行…</string>
-    <string name="execution_status_running">处理中…</string>
-    <string name="execution_status_waiting_for_user">等待你确认</string>
-    <string name="execution_status_succeeded">上次任务已完成</string>
-    <string name="execution_status_failed">上次任务失败</string>
-    <string name="execution_status_cancelled">上次任务已取消</string>
+    <string name="chat_new_conversation">新对话</string>
+    <string name="chat_model_disconnected">尚未连接模型</string>
+    <string name="chat_suggestion_explain">解释一个概念</string>
+    <string name="chat_suggestion_organize">整理一个想法</string>
+    <string name="chat_suggestion_write">写一段文字</string>
+    <string name="chat_suggestion_code">看看一段代码</string>
+    <string name="chat_prompt_explain">我想了解一个概念，请用简单的语言和例子解释：</string>
+    <string name="chat_prompt_organize">帮我整理下面的想法，让它更清楚：</string>
+    <string name="chat_prompt_write">请帮我写一段文字，用途和要求是：</string>
+    <string name="chat_prompt_code">请帮我理解下面这段代码，并说明它的执行过程：</string>
 </resources>

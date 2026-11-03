@@ -1,44 +1,21 @@
 package com.agentlab.bex.layer01_execution
 
-import android.app.Activity
 import android.os.Bundle
-import com.agentlab.bex.layer05_common.model.ExecutionSnapshot
-import com.agentlab.bex.layer05_common.model.ExecutionSource
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.MaterialTheme
 import com.agentlab.bex.layer02_ui.chat.ChatScreen
 
-/** 应用入口和组装点：在这里创建各层，并把它们连接起来。 */
-class MainActivity : Activity() {
-    private lateinit var runtime: ExecutionRuntime
-    private lateinit var chatScreen: ChatScreen
-    private val stateObserver: (ExecutionSnapshot) -> Unit = { snapshot ->
-        if (::chatScreen.isInitialized) chatScreen.render(snapshot)
-    }
-
+/** 应用入口：开启全面屏显示，并托管 Compose 界面。 */
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        runtime = (application as BexApplication).executionRuntime
-        chatScreen = ChatScreen(
-            context = this,
-            onSendMessage = { text ->
-                runtime.dispatch(
-                    SubmitAgentMessage(
-                        text = text,
-                        source = ExecutionSource.UI,
-                    ),
-                )
-            },
-        )
-        setContentView(chatScreen.createView())
-    }
-
-    override fun onStart() {
-        super.onStart()
-        runtime.observe(stateObserver)
-    }
-
-    override fun onStop() {
-        runtime.removeObserver(stateObserver)
-        super.onStop()
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme {
+                ChatScreen()
+            }
+        }
     }
 }
