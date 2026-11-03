@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">BEX</title>
+  <desc id="desc">A centered black ring on a white background</desc>
+  <rect width="512" height="512" fill="#fff" />
+  <circle cx="256" cy="256" r="126" fill="none" stroke="#000" stroke-width="20" />
+</svg>

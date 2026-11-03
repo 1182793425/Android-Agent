@@ -1,8 +1,16 @@
-# Android Agent Lab
+# BEX
+
+BEX（Boundary Explorer）是一个探索 Android 能力边界的 Agent 应用。
 
 ## 项目介绍
 
 这是一个用于探索 Android Agent 能力边界的 Kotlin 应用。第一阶段重点是在普通第三方应用权限内，让 Agent 尽可能使用 Android 公开 API 和用户授权能力完成操作，并清楚呈现操作结果与系统限制。
+
+## 项目原则：应用本体与可选环境分开
+
+应用安装包只包含 Agent 本体和运行它必需的内容，不预先塞入大型 Linux rootfs、模型或其他可选运行环境。需要额外环境或资源时，由用户按需选择是否下载和安装；未选择时，不在后台自动下载。下载前应说明资源用途、大小和来源，并提供查看、移除与重新安装的方式。
+
+这样用户可以先安装并使用应用本体，再自行决定是否启用需要额外下载的能力；安装包体积和额外存储占用由用户选择的功能决定。
 
 ## 第一阶段目标与完成标准
 
@@ -78,23 +86,14 @@
 在仓库根目录的 CMD 或 PowerShell 中由 Android CLI 安装 SDK Platform 和 Build Tools：
 
 ```cmd
-android sdk install platforms/android-36 build-tools/36.0.0
+android sdk install platforms/android-36 build-tools/36.0.0 platform-tools
 ```
 
-## 生成 Gradle Wrapper
+`platform-tools` 包含 ADB。安装后将 `%ANDROID_HOME%\platform-tools` 加入用户 `Path`，重新打开终端。
 
-Gradle Wrapper 不是单独下载的工具。当前目录还没有 Gradle build 文件，因此不能直接运行 `:wrapper`。在仓库根目录先初始化一个 Kotlin DSL Gradle build：
+## Gradle Wrapper
 
-```cmd
-"%GRADLE_HOME%\bin\gradle.bat" init --type basic --dsl kotlin --project-name agent
-```
-
-Gradle Init 会询问两次：
-
-1. `Continue? (default: no) [yes, no]`：输入 `yes` 并回车，确认在已有 README 和脚本的目录中继续初始化。
-2. `Generate build using new APIs and behavior? (default: no) [yes, no]`：输入 `no` 并回车，或直接按 Enter 使用默认的稳定行为。
-
-Gradle Init 会创建 Gradle 设置文件和 Wrapper。由于调用的是已安装的 Gradle 9.6.0，生成的 Wrapper 也使用 9.6.0。确认 `gradle/wrapper/gradle-wrapper.properties` 中的发行版为 `gradle-9.6.0-bin.zip`，并将 `gradlew.bat`、`gradlew` 和 `gradle/wrapper/` 提交到 Git。Android 应用模块的 Gradle 配置创建完成后，再通过 `gradlew.bat` 构建应用。
+仓库已经包含 Gradle Wrapper 和 Android 应用模块，无需再次运行 `gradle init`。在仓库根目录使用 `gradlew.bat` 构建应用。
 
 ## 项目版本锁定位置
 
@@ -107,8 +106,38 @@ Gradle Init 会创建 Gradle 设置文件和 Wrapper。由于调用的是已安�
 
 双击根目录的 `check-environment.bat` 查看环境版本；也可在仓库根目录运行后续构建命令：
 
-```powershell
-.\gradlew.bat assembleDebug
+```cmd
+gradlew.bat :app:assembleDebug
+```
+
+## Windows USB 在线调试
+
+### 手机准备
+
+1. 在手机“设置 → 关于手机”中连续点击“版本号”，开启开发者选项。不同品牌的菜单名称和位置可能略有差异。
+2. 在开发者选项中开启“USB 调试”。
+3. 用支持数据传输的 USB 线连接电脑并解锁手机；如果手机询问 USB 用途，选择文件传输。
+4. 手机上出现“允许 USB 调试”提示时，核对电脑 RSA 指纹并点“允许”。
+
+### 检查连接
+
+重新打开 CMD，在仓库目录运行：
+
+```cmd
+adb --version
+adb devices -l
+```
+
+设备状态应显示为 `device`。若显示 `unauthorized`，解锁手机并接受授权提示；若列表为空，检查数据线、USB 调试开关以及 Windows 手机 USB 驱动。
+
+### 构建、安装并启动 BEX
+
+确认设备状态为 `device` 后，在仓库根目录运行：
+
+```cmd
+gradlew.bat :app:assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb shell am start -n com.agentlab.bex/.MainActivity
 ```
 
 ## 官方兼容资料
