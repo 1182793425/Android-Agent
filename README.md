@@ -127,6 +127,11 @@ gradlew.bat :app:assembleDebug
 adb --version
 adb devices -l
 ```
+或者直接运行：
+
+```cmd
+adb --version && adb devices -l
+```
 
 设备状态应显示为 `device`。若显示 `unauthorized`，解锁手机并接受授权提示；若列表为空，检查数据线、USB 调试开关以及 Windows 手机 USB 驱动。
 
@@ -138,6 +143,11 @@ adb devices -l
 gradlew.bat :app:assembleDebug
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 adb shell am start -n com.agentlab.bex/.MainActivity
+```
+或者直接运行：
+
+```cmd
+gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app-debug.apk && adb shell am start -n com.agentlab.bex/.MainActivity
 ```
 
 ## 官方兼容资料
