@@ -1,0 +1,67 @@
+package com.agentlab.bex.layer06_common.model
+
+import java.util.UUID
+
+enum class ChatRole { SYSTEM, USER, ASSISTANT }
+data class ChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val role: ChatRole,
+    val text: String,
+    val provider: String? = null,
+    val model: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val webEvidence: List<WebEvidence> = emptyList(),
+    val toolExchanges: List<ToolExchange> = emptyList(),
+    val reasoningText: String? = null,
+    val requestedModel: String? = null,
+    val toolExecutions: List<ToolExecutionStatus> = emptyList(),
+)
+data class Conversation(
+    val id: String = UUID.randomUUID().toString(),
+    val messages: List<ChatMessage> = emptyList(),
+)
+enum class UiLanguage(val tag: String) { CN("zh-CN"), EN("en") }
+enum class UiThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class ThinkingEffort { OFF, ON, MINIMAL, LOW, MEDIUM, HIGH, XHIGH, MAX }
+
+data class AiProtocol(val id: ConversationProtocol, val name: String)
+
+data class AiSettings(
+    val provider: String = "deepseek",
+    val model: String = "deepseek-flash",
+    val apiKey: String = "",
+    val configuredModels: List<String> = listOf(model),
+    val thinking: ThinkingEffort = ThinkingEffort.OFF,
+    val language: UiLanguage = UiLanguage.CN,
+    val themeMode: UiThemeMode = UiThemeMode.SYSTEM,
+    val profiles: List<ModelProfile> = emptyList(),
+    val selectedProfileId: String? = null,
+    val appearance: Map<String, Float> = emptyMap(),
+    val catalogs: List<ModelCatalog> = emptyList(),
+    val webSearchAndReadEnabled: Boolean = false,
+    val webSearch: WebSearchConfig = WebSearchConfig(),
+    val commandLineEnabled: Boolean = true,
+    val skillCreationEnabled: Boolean = true,
+    val skillDeletionEnabled: Boolean = true,
+    val enabledCapabilityTypes: Set<CapabilityType> = CapabilityType.entries.toSet(),
+    val capabilities: List<CapabilityConfig> = emptyList(),
+)
+enum class ChatFailure { CONFIGURATION, CAPABILITY_CONFIGURATION, CAPABILITY_CONFLICT, TOOLS_UNAVAILABLE, AUTHENTICATION, RATE_LIMIT, CONTEXT_LIMIT, WEB_UNAVAILABLE, REQUEST_REJECTED, NETWORK, RESPONSE, STORAGE }
+data class ChatSnapshot(
+    val ready: Boolean = false,
+    val conversations: List<Conversation> = emptyList(),
+    val activeId: String? = null,
+    val settings: AiSettings = AiSettings(),
+    val busyId: String? = null,
+    val failure: ChatFailure? = null,
+    val failedId: String? = null,
+    val savingSettings: Boolean = false,
+    /** 单项能力开关的在途保存，不影响其他控件的启用状态和颜色。 */
+    val pendingCapabilitySettings: Set<String> = emptySet(),
+    val protocols: List<AiProtocol> = emptyList(),
+    val inspection: ProfileInspection = ProfileInspection(),
+    val capabilityInspection: CapabilityInspection = CapabilityInspection(),
+) {
+    val active: Conversation? get() = conversations.firstOrNull { it.id == activeId }
+}

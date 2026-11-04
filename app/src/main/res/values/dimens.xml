@@ -12,6 +12,8 @@
     <dimen name="bex_touch_target">47dp</dimen>
     <dimen name="bex_control_size">39dp</dimen>
     <dimen name="bex_icon_size">19dp</dimen>
+    <!-- 启动页与空白对话欢迎区共用品牌尺寸。 -->
+    <dimen name="bex_brand_logo_size">96dp</dimen>
     <dimen name="bex_header_height">55dp</dimen>
     <dimen name="bex_menu_row_height">47dp</dimen>
     <dimen name="bex_border_width">1dp</dimen>
@@ -68,4 +70,6 @@
     <!-- 菜单按钮形变的旋转幅度；时长与曲线共用对应菜单的进出规格。 -->
     <integer name="bex_motion_add_icon_rotation_degrees">90</integer>
     <integer name="bex_motion_chevron_rotation_degrees">180</integer>
+    <!-- 品牌进入时仅轻微缩放，时长与曲线复用页面规格。 -->
+    <fraction name="bex_motion_logo_start_scale">94%</fraction>
 </resources>

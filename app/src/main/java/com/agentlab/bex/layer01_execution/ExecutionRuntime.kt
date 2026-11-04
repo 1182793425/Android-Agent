@@ -1,11 +1,15 @@
 package com.agentlab.bex.layer01_execution
 
-import com.agentlab.bex.layer04_agent.AgentGateway
-import com.agentlab.bex.layer04_agent.protocol.AiException
-import com.agentlab.bex.layer04_agent.connections.CompatibleAiConnection
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer03_agent.AgentGateway
+import com.agentlab.bex.layer03_agent.protocol.AiException
+import com.agentlab.bex.layer03_agent.protocol.AgentProgress
+import com.agentlab.bex.layer03_agent.protocol.ConnectionValidation
+import com.agentlab.bex.layer04_agent_tools.CapabilityCatalog
+import com.agentlab.bex.layer04_agent_tools.capabilities.skillmanagement.src.SkillMutationResult
+import com.agentlab.bex.layer06_common.model.*
 import com.agentlab.bex.layer07_storage.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -21,9 +25,14 @@ class ExecutionRuntime(
     private val storageLock = Mutex()
     private val settingsLock = Mutex()
     private var inspectionJob: Job? = null
+    private var capabilityInspectionJob: Job? = null
+    private var replyJob: Job? = null
     val presets get() = agent.presets
-    private val mutable = MutableStateFlow(ChatSnapshot())
+    val protocols get() = agent.protocols
+    private val mutable = MutableStateFlow(ChatSnapshot(settings = AiSettings(themeMode = settingsStore.startupThemeMode())))
     val state = mutable.asStateFlow()
+    private val mutableLive = MutableStateFlow(ChatLiveSnapshot())
+    val liveState = mutableLive.asStateFlow()
     init { reload() }
     fun reload() {
         if (mutable.value.ready) return
@@ -34,13 +43,13 @@ class ExecutionRuntime(
                 val settings = withContext(Dispatchers.IO) { runCatching { settingsStore.load() } }
                 mutable.value = ChatSnapshot(
                     ready = true,
-                    providers = agent.providers,
+                    protocols = agent.protocols,
                     conversations = conversations,
                     activeId = conversations.first().id,
-                    settings = settings.getOrDefault(AiSettings()),
+                    settings = settings.getOrDefault(AiSettings(themeMode = mutable.value.settings.themeMode)),
                     failure = if (settings.isFailure) ChatFailure.STORAGE else null,
                 )
-            } catch (e: Exception) { mutable.value = ChatSnapshot(failure = ChatFailure.STORAGE) }
+            } catch (e: Exception) { mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE) }
         }
     }
     private suspend fun persist(conversations: List<Conversation>) = storageLock.withLock {
@@ -78,6 +87,7 @@ class ExecutionRuntime(
     }
     fun saveSettings(settings: AiSettings, onSaved: () -> Unit) {
         if (!mutable.value.ready || mutable.value.savingSettings) return
+        val baseline = mutable.value.settings
         val normalized = settings.selectProfile(settings.profiles, settings.selectedProfileId)
         if (!AppearanceKey.valid(normalized.appearance)) {
             mutable.value = mutable.value.copy(failure = ChatFailure.CONFIGURATION); return
@@ -87,22 +97,225 @@ class ExecutionRuntime(
             var saved = false
             try {
                 settingsLock.withLock {
-                    val merged = normalized.copy(catalogs = mutable.value.settings.catalogs)
+                    val latest = mutable.value.settings
+                    // 表单保存只覆盖本次实际修改，保留排队期间已经提交的独立开关。
+                    val merged = normalized.copy(catalogs = latest.catalogs,
+                        themeMode = if (normalized.themeMode != baseline.themeMode) normalized.themeMode else latest.themeMode,
+                        commandLineEnabled = if (normalized.commandLineEnabled != baseline.commandLineEnabled)
+                            normalized.commandLineEnabled else latest.commandLineEnabled,
+                        skillCreationEnabled = if (normalized.skillCreationEnabled != baseline.skillCreationEnabled)
+                            normalized.skillCreationEnabled else latest.skillCreationEnabled,
+                        skillDeletionEnabled = if (normalized.skillDeletionEnabled != baseline.skillDeletionEnabled)
+                            normalized.skillDeletionEnabled else latest.skillDeletionEnabled,
+                        webSearchAndReadEnabled = if (normalized.webSearchAndReadEnabled != baseline.webSearchAndReadEnabled)
+                            normalized.webSearchAndReadEnabled else latest.webSearchAndReadEnabled,
+                        enabledCapabilityTypes = if (normalized.enabledCapabilityTypes != baseline.enabledCapabilityTypes)
+                            normalized.enabledCapabilityTypes else latest.enabledCapabilityTypes,
+                        capabilities = mergeCapabilityDrafts(baseline.capabilities, normalized.capabilities, latest.capabilities))
                     withContext(Dispatchers.IO) { settingsStore.save(merged) }
                     mutable.value = mutable.value.copy(settings = merged, failure = null)
                 }
                 saved = true
+            } catch (_: CapabilityConflict) { mutable.value = mutable.value.copy(failure = ChatFailure.CAPABILITY_CONFLICT)
+            } catch (e: CancellationException) { throw e
             } catch (e: Exception) { mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE)
             } finally { mutable.value = mutable.value.copy(savingSettings = false) }
             if (saved) onSaved()
         }
     }
     fun setWebSearchAndRead(enabled: Boolean) {
-        if (enabled == mutable.value.settings.webSearchAndReadEnabled) return
-        saveSettings(mutable.value.settings.copy(webSearchAndReadEnabled = enabled)) {}
+        updateCapabilitySetting(CapabilitySettingKey.WEB_SEARCH) { latest ->
+            require(!enabled || latest.webSearch.apiKey.isNotBlank())
+            latest.copy(webSearchAndReadEnabled = enabled)
+        }
+    }
+    fun saveWebSearch(config: WebSearchConfig, enabled: Boolean, onSaved: () -> Unit = {}) {
+        val normalized = config.copy(apiKey = config.apiKey.trim())
+        if (normalized.providerId != "deepseek" || normalized.timeoutMs !in 100..300_000L ||
+            (enabled && (normalized.apiKey.isBlank() || normalized.apiKey.any { it.isISOControl() }))) {
+            mutable.value = mutable.value.copy(failure = ChatFailure.CAPABILITY_CONFIGURATION); return
+        }
+        saveSettings(mutable.value.settings.copy(webSearch = normalized, webSearchAndReadEnabled = enabled), onSaved)
+    }
+    fun setCapabilityType(type: CapabilityType, enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.type(type)) { latest ->
+            latest.copy(enabledCapabilityTypes = if (enabled) latest.enabledCapabilityTypes + type else latest.enabledCapabilityTypes - type)
+        }
+    }
+    fun setCommandLine(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.COMMAND_LINE) { latest -> latest.copy(commandLineEnabled = enabled) }
+    }
+    fun setSkillCreation(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.CREATE_SKILL) { latest -> latest.copy(skillCreationEnabled = enabled) }
+    }
+    fun setSkillDeletion(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.DELETE_SKILL) { latest -> latest.copy(skillDeletionEnabled = enabled) }
+    }
+    fun setCapabilityEnabled(id: String, enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.custom(id)) { latest ->
+            val config = latest.capabilities.firstOrNull { it.id == id } ?: throw IllegalArgumentException("能力不存在")
+            require(config.type != CapabilityType.FUNCTION_CALL)
+            require(!enabled || (if (config.type == CapabilityType.SKILL) CapabilityCatalog.validSkill(config) else CapabilityCatalog.valid(config)) &&
+                (config.type != CapabilityType.MCP || config.operations.isNotEmpty()))
+            latest.copy(capabilities = latest.capabilities.map { if (it.id == id) it.copy(enabled = enabled) else it })
+        }
+    }
+
+    /** 只标记当前开关，在锁内基于最新配置更新，避免多个开关连续点击时相互覆盖。 */
+    private fun updateCapabilitySetting(key: String, update: (AiSettings) -> AiSettings) {
+        val current = mutable.value
+        if (!current.ready || current.savingSettings || key in current.pendingCapabilitySettings) return
+        mutable.value = current.copy(pendingCapabilitySettings = current.pendingCapabilitySettings + key, failure = null)
+        scope.launch {
+            try {
+                settingsLock.withLock {
+                    val latest = mutable.value.settings
+                    val updated = update(latest)
+                    if (updated != latest) {
+                        withContext(Dispatchers.IO) { settingsStore.save(updated) }
+                        mutable.value = mutable.value.copy(settings = updated, failure = null)
+                    }
+                }
+            } catch (e: CancellationException) { throw e
+            } catch (_: IllegalArgumentException) {
+                mutable.value = mutable.value.copy(failure = ChatFailure.CAPABILITY_CONFIGURATION)
+            } catch (_: Exception) {
+                mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE)
+            } finally {
+                mutable.value = mutable.value.copy(pendingCapabilitySettings = mutable.value.pendingCapabilitySettings - key)
+            }
+        }
+    }
+    fun saveCapability(config: CapabilityConfig, existing: Boolean = false, onSaved: () -> Unit = {}) {
+        val current = mutable.value.settings
+        if (existing && current.capabilities.none { it.id == config.id }) {
+            mutable.value = mutable.value.copy(failure = ChatFailure.CAPABILITY_CONFLICT); return
+        }
+        val normalized = config.copy(name = config.name.trim(), operation = config.operation.trim(), endpoint = config.endpoint.trim())
+        val duplicate = normalized.type != CapabilityType.MCP && (normalized.operation in CapabilityCatalog.reservedOperations || normalized.operation.startsWith("mcp_") ||
+            current.capabilities.any { it.id != config.id && it.type == CapabilityType.SKILL && it.operation == normalized.operation })
+        if (!CapabilityCatalog.valid(normalized) || duplicate || (normalized.type == CapabilityType.MCP && normalized.enabled && normalized.operations.isEmpty()) ||
+            (current.capabilities.size >= 100 && current.capabilities.none { it.id == config.id })) {
+            mutable.value = mutable.value.copy(failure = ChatFailure.CAPABILITY_CONFIGURATION); return
+        }
+        val configs = if (current.capabilities.any { it.id == config.id }) current.capabilities.map { if (it.id == config.id) normalized else it }
+            else current.capabilities + normalized
+        saveSettings(current.copy(capabilities = configs), onSaved)
+    }
+    fun deleteCapability(id: String, onDeleted: () -> Unit = {}) {
+        saveSettings(mutable.value.settings.copy(capabilities = mutable.value.settings.capabilities.filterNot { it.id == id }), onDeleted)
+    }
+
+    /** 工具回调切到执行层主调度器，在同一设置锁内验证、落盘并发布最新技能列表。 */
+    suspend fun createSkillFromAgent(skill: CapabilityConfig): SkillMutationResult = withContext(Dispatchers.Main.immediate) {
+        try {
+            settingsLock.withLock {
+                val latest = mutable.value.settings
+                if (!mutable.value.ready || !latest.skillCreationEnabled || !latest.capabilityEnabled(CapabilityType.FUNCTION_CALL))
+                    return@withLock SkillMutationResult(error = "TOOL_DISABLED")
+                if (!CapabilityCatalog.validSkill(skill)) return@withLock SkillMutationResult(error = "INVALID_SKILL")
+                latest.capabilities.firstOrNull { it.type == CapabilityType.SKILL && it.operation == skill.operation }?.let { current ->
+                    // 同一内容的创建重试幂等，不覆盖用户已有技能。
+                    return@withLock if (current.name == skill.name && current.description == skill.description &&
+                        current.skillContent == skill.skillContent && current.enabled == skill.enabled)
+                        SkillMutationResult(current) else SkillMutationResult(error = "SKILL_ALREADY_EXISTS")
+                }
+                if (latest.capabilities.any { it.id == skill.id }) return@withLock SkillMutationResult(error = "SKILL_ID_CONFLICT")
+                if (latest.capabilities.size >= 100) return@withLock SkillMutationResult(error = "SKILL_LIMIT_REACHED")
+                commitSkillSettings(latest.copy(capabilities = latest.capabilities + skill))
+                SkillMutationResult(skill, changed = true)
+            }
+        } catch (e: CancellationException) { throw e
+        } catch (_: Exception) {
+            mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE)
+            SkillMutationResult(error = "SKILL_STORAGE_ERROR")
+        }
+    }
+
+    suspend fun deleteSkillFromAgent(identifier: String): SkillMutationResult = withContext(Dispatchers.Main.immediate) {
+        try {
+            settingsLock.withLock {
+                val latest = mutable.value.settings
+                if (!mutable.value.ready || !latest.skillDeletionEnabled || !latest.capabilityEnabled(CapabilityType.FUNCTION_CALL))
+                    return@withLock SkillMutationResult(error = "TOOL_DISABLED")
+                val skills = latest.capabilities.filter { it.type == CapabilityType.SKILL }
+                val exact = skills.filter { it.id == identifier || it.operation == identifier }
+                val matches = exact.ifEmpty { skills.filter { it.name == identifier } }
+                if (matches.isEmpty()) return@withLock SkillMutationResult(error = "SKILL_NOT_FOUND")
+                if (matches.size != 1) return@withLock SkillMutationResult(error = "SKILL_IDENTIFIER_AMBIGUOUS")
+                val skill = matches.single()
+                commitSkillSettings(latest.copy(capabilities = latest.capabilities.filterNot { it.id == skill.id }))
+                SkillMutationResult(skill, changed = true)
+            }
+        } catch (e: CancellationException) { throw e
+        } catch (_: Exception) {
+            mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE)
+            SkillMutationResult(error = "SKILL_STORAGE_ERROR")
+        }
+    }
+
+    /** 落盘开始后完成提交与状态发布，避免写入成功但内存未更新；此操作不自动重试。 */
+    private suspend fun commitSkillSettings(updated: AiSettings) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            mutable.value = mutable.value.copy(settings = updated, failure = null)
+        }
+    }
+
+    /** 三方合并保留并发新增/删除；用户未编辑的旧项不能覆盖或复活最新记录。 */
+    private fun mergeCapabilityDrafts(baseline: List<CapabilityConfig>, requested: List<CapabilityConfig>,
+        latest: List<CapabilityConfig>): List<CapabilityConfig> {
+        val before = baseline.associateBy { it.id }
+        val desired = requested.associateBy { it.id }
+        val current = latest.associateBy { it.id }
+        val removed = before.keys - desired.keys
+        requested.forEach { config ->
+            if (config.id in before && config.id !in current && config != before[config.id]) throw CapabilityConflict()
+            val previous = before[config.id]
+            val stored = current[config.id]
+            if (previous != null && stored != null && config != previous && stored != previous && config != stored &&
+                stored.copy(enabled = previous.enabled) != previous) throw CapabilityConflict()
+        }
+        val merged = latest.filterNot { it.id in removed }.map { config ->
+            val update = desired[config.id]
+            val previous = before[config.id]
+            if (update != null && previous != null && update != previous)
+                update.copy(enabled = if (update.enabled == previous.enabled) config.enabled else update.enabled)
+            else config
+        }
+        return merged + requested.filter { it.id !in before && it.id !in current }
+    }
+
+    private class CapabilityConflict : Exception()
+    fun inspectCapability(config: CapabilityConfig, token: String) {
+        capabilityInspectionJob?.cancel()
+        mutable.value = mutable.value.copy(capabilityInspection = CapabilityInspection(token, busy = true))
+        val settings = mutable.value.settings
+        capabilityInspectionJob = scope.launch {
+            try {
+                val operations = CapabilityCatalog.inspectMcp(config, settings)
+                if (mutable.value.capabilityInspection.token == token) mutable.value = mutable.value.copy(
+                    capabilityInspection = CapabilityInspection(token, operations = operations, success = true))
+            } catch (e: TimeoutCancellationException) {
+                if (mutable.value.capabilityInspection.token == token) mutable.value = mutable.value.copy(
+                    capabilityInspection = CapabilityInspection(token, failure = ChatFailure.NETWORK))
+            } catch (e: CancellationException) { throw e
+            } catch (_: Exception) {
+                if (mutable.value.capabilityInspection.token == token) mutable.value = mutable.value.copy(
+                    capabilityInspection = CapabilityInspection(token, failure = ChatFailure.RESPONSE))
+            }
+        }
+    }
+    fun cancelCapabilityInspection() {
+        capabilityInspectionJob?.cancel()
+        mutable.value = mutable.value.copy(capabilityInspection = CapabilityInspection(), failure = null)
     }
     fun selectLanguage(language: UiLanguage) {
         saveSettings(mutable.value.settings.copy(language = language)) {}
+    }
+    fun selectThemeMode(mode: UiThemeMode) {
+        if (mode != mutable.value.settings.themeMode) saveSettings(mutable.value.settings.copy(themeMode = mode)) {}
     }
     fun selectModel(connectionId: String, modelId: String) {
         val settings = mutable.value.settings
@@ -119,10 +332,13 @@ class ExecutionRuntime(
     fun saveAppearance(values: Map<String, Float>, onSaved: () -> Unit = {}) {
         saveSettings(mutable.value.settings.copy(appearance = values.toMap()), onSaved)
     }
+    fun resetAppearance(onSaved: () -> Unit) {
+        saveSettings(mutable.value.settings.copy(appearance = emptyMap(), themeMode = UiThemeMode.SYSTEM), onSaved)
+    }
     fun saveProfile(profile: ModelProfile, onSaved: () -> Unit) {
         val normalized = profile.copy(name = profile.name.trim(), model = profile.model.trim(),
             baseUrl = profile.baseUrl.trim().trimEnd('/'), apiKey = profile.apiKey.trim(), providerId = profile.providerId.trim())
-        if (normalized.name.isBlank() || !CompatibleAiConnection.valid(normalized)) {
+        if (normalized.name.isBlank() || !ConnectionValidation.valid(normalized)) {
             mutable.value = mutable.value.copy(failure = ChatFailure.CONFIGURATION); return
         }
         val settings = mutable.value.settings
@@ -203,19 +419,53 @@ class ExecutionRuntime(
     }
     private fun start(chat: Conversation) {
         val settings = mutable.value.settings
+        val messageId = java.util.UUID.randomUUID().toString()
+        mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId))
         mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) chat else it },
             busyId = chat.id, failure = null, failedId = null)
-        scope.launch {
+        replyJob = scope.launch {
+            // IO 线程只投递快照；主线程合并更新，限制重组频率且不积压 token 事件。
+            val progress = Channel<AgentProgress>(Channel.CONFLATED)
+            val latest = java.util.concurrent.atomic.AtomicReference<AgentProgress?>()
+            val renderer = launch {
+                for (update in progress) {
+                    if (mutable.value.busyId == chat.id) mutableLive.value = ChatLiveSnapshot(
+                        ConversationExecutionStatus(chat.id, messageId, update.phase, update.tools), update.message)
+                    delay(40)
+                }
+            }
             try {
                 try { persist(mutable.value.conversations) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
-                val reply = agent.reply(chat.messages, settings)
+                val reply = agent.reply(chat.messages, settings, messageId) { latest.set(it); progress.trySend(it) }
+                renderer.cancelAndJoin()
                 val updated = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + reply) else it }
-                mutable.value = mutable.value.copy(conversations = updated)
-                try { persist(updated) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
-            } catch (e: CancellationException) { throw e
+                // 完整回答已收到后，保存和状态发布一起完成，停止按钮不会打断落盘。
+                withContext(NonCancellable) {
+                    mutableLive.value = ChatLiveSnapshot()
+                    mutable.value = mutable.value.copy(conversations = updated)
+                    try { persist(updated) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
+                }
+            } catch (e: CancellationException) {
+                mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
+                    ConversationPhase.CANCELLED, latest.get()?.tools.orEmpty()))
+                throw e
             } catch (e: Exception) {
+                mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
+                    ConversationPhase.FAILED, latest.get()?.tools.orEmpty()))
                 mutable.value = mutable.value.copy(failure = (e as? AiException)?.failure ?: ChatFailure.RESPONSE, failedId = chat.id)
-            } finally { mutable.value = mutable.value.copy(busyId = null) }
+            } finally {
+                progress.close(); renderer.cancel()
+                mutableLive.value = mutableLive.value.copy(message = null)
+                mutable.value = mutable.value.copy(busyId = null)
+                replyJob = null
+            }
         }
+    }
+    /** 取消当前轮会立即关闭网络连接，保留用户消息供重试，不保存不完整回答。 */
+    fun stopReply() {
+        replyJob?.cancel()
+        val current = mutableLive.value.executionStatus ?: return
+        mutableLive.value = ChatLiveSnapshot(current.copy(phase = ConversationPhase.CANCELLED,
+            tools = current.tools.map { if (it.active) it.copy(phase = ToolExecutionPhase.RELEASING) else it }))
     }
 }

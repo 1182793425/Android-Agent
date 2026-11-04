@@ -17,9 +17,9 @@ import com.agentlab.bex.R
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer02_ui.failureText
 import com.agentlab.bex.layer01_execution.ExecutionRuntime
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer06_common.model.*
 
-private enum class SettingsPage { HOME, LANGUAGE, CONNECTION, APPEARANCE }
+private enum class SettingsPage { HOME, LANGUAGE, CONNECTION, APPEARANCE, CAPABILITIES }
 
 /** 通用设置导航；模型适配器信息来自执行层，不硬编码厂商页面。 */
 @Composable
@@ -48,8 +48,9 @@ fun SettingsScreen(snapshot: ChatSnapshot, runtime: ExecutionRuntime, active: Bo
                     BexMenuItem(stringResource(R.string.connection_settings), {
                         childPage = SettingsPage.CONNECTION; childVisible = true
                     })
-                    BexToggleRow(stringResource(R.string.web_search_and_read), snapshot.settings.webSearchAndReadEnabled,
-                        runtime::setWebSearchAndRead, enabled = active && !snapshot.savingSettings)
+                    BexMenuItem(stringResource(R.string.capability_management), {
+                        childPage = SettingsPage.CAPABILITIES; childVisible = true
+                    })
                 }
                 SettingsGroup(stringResource(R.string.settings_general)) {
                     BexMenuItem(stringResource(R.string.appearance_settings), {
@@ -72,6 +73,8 @@ fun SettingsScreen(snapshot: ChatSnapshot, runtime: ExecutionRuntime, active: Bo
             onOpened = { childSettled = true }) {
             if (childPage == SettingsPage.CONNECTION) {
                 ModelManagementScreen(snapshot, runtime, back, active && childVisible, prepareEditor = childSettled)
+            } else if (childPage == SettingsPage.CAPABILITIES) {
+                CapabilityManagementScreen(snapshot, runtime, back, active && childVisible, childSettled)
             } else SettingsFrame(stringResource(R.string.language_title), back, languageScroll) {
                 if (childPage == SettingsPage.LANGUAGE) SettingsGroup(stringResource(R.string.language_title)) {
                     UiLanguage.entries.forEach { language ->
@@ -82,7 +85,7 @@ fun SettingsScreen(snapshot: ChatSnapshot, runtime: ExecutionRuntime, active: Bo
                 }
             }
         }
-        // Independent retained page: drafts and list positions survive returning to the settings home.
+        // 独立保留的页面，返回设置首页后仍保留草稿与列表位置。
         BexPageOverlay(visible = childVisible && childPage == SettingsPage.APPEARANCE, onBack = back, backEnabled = false,
             keepComposed = appearancePrepared, onOpened = { childSettled = true },
             onClosed = { if (childPage == SettingsPage.APPEARANCE && !childVisible) { childPage = SettingsPage.HOME; childSettled = false } }) {
@@ -108,25 +111,25 @@ internal fun SettingsFrame(title: String, onBack: () -> Unit, scroll: androidx.c
     footer: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     SettingsScaffold(title, onBack, footer = footer) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(BexStyle.lg),
-            verticalArrangement = Arrangement.spacedBy(BexStyle.lg), content = content)
+            verticalArrangement = Arrangement.spacedBy(BexStyle.sectionGap), content = content)
     }
 }
 
-/** Long forms use the same page structure, with only visible rows measured and composed. */
+/** 长表单复用相同页面结构，只测量和组合可见项。 */
 @Composable
 internal fun SettingsListFrame(title: String, onBack: () -> Unit, state: LazyListState, active: Boolean = true,
     footer: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) {
     SettingsScaffold(title, onBack, active, footer) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state, contentPadding = PaddingValues(BexStyle.lg),
-            verticalArrangement = Arrangement.spacedBy(BexStyle.lg), content = content)
+            verticalArrangement = Arrangement.spacedBy(BexStyle.sectionGap), content = content)
     }
 }
 
 @Composable
-internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
-        // 分组标题属于外层，不能被包进选项卡片的圆角与边框。
-        BexMenuHeading(title)
+internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BexStyle.sectionGap)) {
+        // 上方间距由页面容器提供，下方沿用同一档位；标题本身不再叠加纵向 padding。
+        if (!title.isNullOrBlank()) BexFormLabel(title)
         BexPanel(Modifier.fillMaxWidth(), color = BexTheme.colors.panel, shape = BexShapes.panel,
             border = BorderStroke(BexStyle.border, BexTheme.colors.border)) {
             Column(Modifier.padding(BexStyle.activeInset), content = content)

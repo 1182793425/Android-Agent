@@ -3,8 +3,6 @@ package com.agentlab.bex.layer02_ui.chat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -18,20 +16,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer06_common.model.*
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,20 +30,23 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.R
+import kotlinx.coroutines.flow.StateFlow
 
 /** 对话页只组装界面；草稿内容在输入区内部读取，页面只响应已发送的消息。 */
 @Composable
 fun ChatScreen(
     snapshot: ChatSnapshot,
+    liveState: StateFlow<ChatLiveSnapshot>,
     onSend: (String) -> Unit,
     onNew: () -> Unit,
     onOpenDrawer: () -> Unit,
     onRetry: () -> Unit,
     onModel: (String, String) -> Unit,
     onThinking: (ThinkingEffort) -> Unit,
+    onWebSearch: (Boolean) -> Unit,
+    onStop: () -> Unit,
     interactive: Boolean = true,
     onOpenWebPage: (String) -> Boolean,
 ) {
@@ -60,6 +54,12 @@ fun ChatScreen(
     val conversationId = snapshot.activeId.orEmpty()
     val drafts = remember { mutableMapOf<String, TextFieldState>() }
     val positions = remember { mutableMapOf<String, LazyListState>() }
+    val retainedIds = remember(snapshot.conversations) { snapshot.conversations.map { it.id }.toSet() }
+    LaunchedEffect(retainedIds) {
+        // 删除会话时一并释放输入与滚动缓存，不随长期使用无限累积。
+        drafts.keys.retainAll(retainedIds)
+        positions.keys.retainAll(retainedIds)
+    }
     val inputState = remember(conversationId) { drafts.getOrPut(conversationId) { TextFieldState() } }
     val listState = remember(conversationId) {
         positions.getOrPut(conversationId) { LazyListState(firstVisibleItemIndex = messages.lastIndex.coerceAtLeast(0)) }
@@ -122,10 +122,12 @@ fun ChatScreen(
                         if (messages.isEmpty()) {
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
-                            ChatMessages(
+                            ChatTimeline(
                                 onOpenWebPage = onOpenWebPage,
                                 interactive = interactive,
                                 messages = messages,
+                                liveState = liveState,
+                                busy = snapshot.busyId == conversationId,
                                 conversationId = conversationId,
                                 listState = listState,
                                 modifier = Modifier
@@ -134,9 +136,6 @@ fun ChatScreen(
                                     .widthIn(max = BexStyle.contentMax)
                                     .fillMaxWidth(),
                             )
-                        }
-                        if (interactive && snapshot.busyId == snapshot.activeId && snapshot.busyId != null) {
-                            BexBusy(modifier = Modifier.align(Alignment.CenterHorizontally).padding(BexStyle.sm))
                         }
                         if (snapshot.failure != null && (snapshot.failedId == null || snapshot.failedId == snapshot.activeId)) {
                             BexText(
@@ -154,11 +153,15 @@ fun ChatScreen(
                             interactive = interactive,
                             focusRequester = inputFocus,
                             onSend = onSend,
+                            onStop = onStop,
+                            responding = snapshot.busyId != null && snapshot.busyId == snapshot.activeId,
                             sendingEnabled = snapshot.ready && !snapshot.savingSettings && snapshot.busyId == null && !waitingForReply && snapshot.settings.apiKey.isNotBlank(),
                             settings = snapshot.settings,
                             selectionEnabled = !snapshot.savingSettings,
                             onModel = onModel,
                             onThinking = onThinking,
+                            onWebSearch = onWebSearch,
+                            webSearchBusy = CapabilitySettingKey.WEB_SEARCH in snapshot.pendingCapabilitySettings,
                             modifier = Modifier
                                 .align(Alignment.CenterHorizontally)
                                 .widthIn(max = BexStyle.contentMax)
@@ -172,47 +175,3 @@ fun ChatScreen(
     }
 }
 
-/** 消息列表只接收发送后的内容，不订阅草稿、光标或输入焦点。 */
-@Composable
-private fun ChatMessages(messages: List<ChatMessage>, conversationId: String,
-    listState: LazyListState, modifier: Modifier = Modifier, onOpenWebPage: (String) -> Boolean, interactive: Boolean) {
-    var previousSize by remember(conversationId) { mutableIntStateOf(messages.size) }
-    LaunchedEffect(conversationId, messages.size) {
-        if (messages.size > previousSize) {
-            // 只在新增消息时定位，避免滚动动画与系统键盘动画互相争抢。
-            listState.scrollToItem(messages.lastIndex)
-        }
-        previousSize = messages.size
-    }
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = BexStyle.xl, vertical = BexStyle.lg),
-        verticalArrangement = Arrangement.spacedBy(BexStyle.md),
-    ) {
-        itemsIndexed(
-            items = messages,
-            key = { _, message -> message.id },
-            contentType = { _, message -> message.role },
-        ) { _, message ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(
-                    start = if (message.role == ChatRole.USER) BexStyle.indent else BexStyle.none,
-                    end = if (message.role == ChatRole.USER) BexStyle.none else BexStyle.indent,
-                ),
-                horizontalArrangement = if (message.role == ChatRole.USER) Arrangement.End else Arrangement.Start,
-            ) {
-                BexPanel(
-                    shape = BexShapes.panel,
-                    color = BexTheme.colors.selected,
-                ) {
-                    Column(Modifier.widthIn(max = BexStyle.messageMax).padding(horizontal = BexStyle.lg, vertical = BexStyle.md),
-                        verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-                        SelectionContainer { BexText(message.text, style = BexTheme.body) }
-                        if (message.webEvidence.isNotEmpty()) WebSources(message.webEvidence, onOpenWebPage, active = interactive)
-                    }
-                }
-            }
-        }
-    }
-}

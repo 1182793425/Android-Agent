@@ -7,7 +7,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import android.text.format.DateFormat
 import java.util.Date
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
@@ -15,9 +14,10 @@ import com.agentlab.bex.R
 import com.agentlab.bex.layer01_execution.ExecutionRuntime
 import com.agentlab.bex.layer02_ui.chat.ChatScreen
 import com.agentlab.bex.layer02_ui.settings.SettingsScreen
+import com.agentlab.bex.layer02_ui.startup.BexStartupScreen
 import com.agentlab.bex.layer02_ui.sidebar.sidebarGreeting
 import com.agentlab.bex.layer02_ui.components.*
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer06_common.model.*
 
 @Composable
 fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean) {
@@ -27,6 +27,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
     var settingsSettled by remember { mutableStateOf(false) }
     var deleteId by remember { mutableStateOf<String?>(null) }
     var aboutOpen by remember { mutableStateOf(false) }
+    var startupFinished by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     BexBackHandler {
         when {
@@ -36,24 +37,14 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
         }
     }
     Box(Modifier.fillMaxSize()) {
-        if (!snapshot.ready) {
-            BexPanel(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding().padding(BexStyle.xl),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    val failure = snapshot.failure
-                    if (failure == null) BexBusy() else {
-                        BexText(stringResource(failureText(failure)))
-                        BexButton(runtime::reload) { BexText(stringResource(R.string.retry)) }
-                    }
-                }
-            }
-        } else {
+        if (snapshot.ready) {
             Box(Modifier.fillMaxSize()) {
                 // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
-                val chatInteractive = !settingsOpen && !drawerOpen
+                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen
                 BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    ChatScreen(snapshot, runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
-                        runtime::selectModel, runtime::selectThinking, interactive = chatInteractive, onOpenWebPage = onOpenWebPage)
+                    ChatScreen(snapshot, runtime.liveState, runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
+                        runtime::selectModel, runtime::selectThinking, runtime::setWebSearchAndRead,
+                        interactive = chatInteractive, onOpenWebPage = onOpenWebPage, onStop = runtime::stopReply)
                 }
             }
         }
@@ -63,7 +54,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                     recentTitle = stringResource(R.string.sidebar_recent),
                     header = {
                         val greeting = sidebarGreeting(active = drawerOpen && !settingsOpen)
-                        BexSidebarBrand(greeting.text, greeting.emoji, onLogoClick = { aboutOpen = true })
+                        BexSidebarBrand(greeting, onLogoClick = { aboutOpen = true })
                     },
                     recent = {
                         items(snapshot.conversations, key = { "chat:${it.id}" }, contentType = { "recent" }) { chat ->
@@ -93,6 +84,8 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
             onOpened = { settingsSettled = true }, onClosed = { settingsSettled = false }) {
             SettingsScreen(snapshot, runtime, active = settingsOpen, onBack = { settingsOpen = false }, onOpenSource = onOpenSource, preparePages = settingsSettled)
         }
+        if (!startupFinished || !snapshot.ready) BexStartupScreen(snapshot.ready, snapshot.failure,
+            onRetry = runtime::reload, onFinished = { startupFinished = true })
     }
     if (aboutOpen) BexInfoDialog(stringResource(R.string.sidebar_about), stringResource(R.string.sidebar_about_body),
         stringResource(R.string.close), onDismiss = { aboutOpen = false })
@@ -107,6 +100,9 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
 
 internal fun failureText(failure: ChatFailure): Int = when (failure) {
     ChatFailure.CONFIGURATION -> R.string.error_configuration
+    ChatFailure.CAPABILITY_CONFIGURATION -> R.string.error_capability_configuration
+    ChatFailure.CAPABILITY_CONFLICT -> R.string.error_capability_conflict
+    ChatFailure.TOOLS_UNAVAILABLE -> R.string.error_tools_unavailable
     ChatFailure.AUTHENTICATION -> R.string.error_authentication
     ChatFailure.RATE_LIMIT -> R.string.error_rate_limit
     ChatFailure.CONTEXT_LIMIT -> R.string.error_context

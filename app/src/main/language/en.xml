@@ -4,14 +4,52 @@
     <string name="chat_title">BEX</string>
     <string name="chat_input_hint">Message BEX…</string>
     <string name="chat_send">Send</string>
+    <string name="theme_mode">Display mode</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light mode</string>
+    <string name="theme_dark">Dark mode</string>
+    <string name="theme_mode_help">Saved and applied immediately. Only affects this app.</string>
+    <string name="markdown_code">Code</string>
+    <string name="markdown_copy">Copy</string>
+    <string name="tool_activity">Tool activity</string>
+    <string name="tool_activity_count">%1$d tool calls</string>
+    <string name="tool_web_read">Read webpage</string>
+    <string name="tool_starting">Starting</string>
+    <string name="tool_validating">Checking arguments</string>
+    <string name="tool_connecting">Connecting</string>
+    <string name="tool_searching">Searching</string>
+    <string name="tool_reading">Reading</string>
+    <string name="tool_executing">Executing</string>
+    <string name="tool_loading">Loading skill</string>
+    <string name="tool_saving">Saving skill</string>
+    <string name="tool_deleting">Deleting skill</string>
+    <string name="tool_releasing">Releasing resources</string>
+    <string name="tool_succeeded">Completed</string>
+    <string name="tool_failed">Failed</string>
+    <string name="tool_timeout">Timed out</string>
+    <string name="tool_cancelled">Cancelled</string>
+    <string name="tool_cached">Reused turn cache</string>
+    <string name="tool_elapsed">%1$s · %2$d s</string>
+    <string name="tool_percent">Progress %1$d%%</string>
+    <string name="tool_bytes">Collected %1$d output bytes</string>
+    <string name="tool_characters">Read %1$d characters</string>
+    <string name="conversation_preparing">Checking conversation settings</string>
+    <string name="conversation_waiting">Waiting for model</string>
+    <string name="conversation_thinking">Thinking</string>
+    <string name="conversation_responding">Writing response</string>
+    <string name="conversation_using_tool">Using tools</string>
+    <string name="conversation_completed">Response complete</string>
+    <string name="conversation_failed">Turn incomplete. You can retry.</string>
+    <string name="conversation_cancelled">Generation stopped. You can retry.</string>
+    <string name="chat_stop">Stop generating</string>
     <string name="chat_new_conversation">New conversation</string>
     <string name="chat_model_disconnected">No model connected</string>
     <string-array name="chat_welcome_messages">
-        <item>👋 What can I help with?</item>
-        <item>💬 What is on your mind?</item>
-        <item>💡 Start with an idea</item>
-        <item>😊 Good to see you</item>
-        <item>✨ Let us explore something new</item>
+        <item>What can I help with?</item>
+        <item>What is on your mind?</item>
+        <item>Start with an idea</item>
+        <item>Good to see you</item>
+        <item>Let us explore something new</item>
     </string-array>
     <string name="sessions_title">Conversations</string>
     <string name="settings_title">Settings</string>
@@ -71,12 +109,6 @@
     <string name="connection_settings">Model management</string>
     <string name="connection_settings_description">Manage models, adapters, and credentials</string>
     <string name="connection_adapter">Connection adapter</string>
-    <string name="greeting_morning_emoji">🌅</string>
-    <string name="greeting_day_emoji">☀️</string>
-    <string name="greeting_noon_emoji">🍽️</string>
-    <string name="greeting_afternoon_emoji">☕</string>
-    <string name="greeting_evening_emoji">🌇</string>
-    <string name="greeting_night_emoji">🌙</string>
     <string name="control_expanded">Expanded</string>
     <string name="control_collapsed">Collapsed</string>
     <string name="collapse_actions">Collapse actions menu</string>
@@ -106,7 +138,7 @@
     <string name="use_model_profile">Save and use model</string>
     <string name="delete_profile_title">Delete connection?</string>
     <string name="delete_profile_body">This removes the local connection and keeps your chats.</string>
-    <string name="provider_presets">Provider presets</string>
+    <string name="provider_presets">Provider</string>
     <string name="custom_provider">Custom provider</string>
     <string name="profile_name">Connection name</string>
     <string name="provider_identifier">Provider identifier</string>
@@ -170,9 +202,68 @@
     <string name="combined_test_help">Testing fetches and caches the model catalogue and may incur small charges. Choose a model in the chat composer via connection, then model.</string>
     <string name="choose_connection">Choose connection</string>
     <string name="no_models_cached">No models for this connection. Test it in connection settings.</string>
-    <string name="web_search_and_read">Enable web search and reading</string>
-    <string name="error_web_unavailable">Web tools are unavailable for this connection. Use an official DeepSeek connection or turn off web tools.</string>
+    <string name="error_web_unavailable">Web capability is not configured. Check the provider and API key in Capabilities.</string>
     <string name="web_sources_count">Web sources (%1$d)</string>
     <string name="web_no_sources">No usable web sources were obtained this turn</string>
     <string name="error_open_web_page">Unable to open this page</string>
+    <string name="capability_management">Capabilities</string>
+    <string name="capability_management_help">Category switches control all capabilities of that type. Individual preferences are retained. Changes apply to the next conversation turn.</string>
+    <string name="capability_function">Function Call</string>
+    <string name="capability_mcp">MCP services</string>
+    <string name="capability_skill">Skills</string>
+    <string name="capability_enabled">Enable capability</string>
+    <string name="capability_web_settings">Web search and reading settings</string>
+    <string name="capability_commandline">Android command line</string>
+    <string name="capability_add">Add %1$s</string>
+    <string name="capability_edit">Edit configuration</string>
+    <string name="capability_tool_count">Synced tools: %1$d</string>
+    <string name="capability_delete_title">Delete capability</string>
+    <string name="capability_delete_body">Delete this capability configuration and its locally stored credentials?</string>
+    <string name="capability_name">Capability name</string>
+    <string name="capability_description">Description for the model</string>
+    <string name="capability_timeout">Timeout in milliseconds (100–300000)</string>
+    <string name="capability_operation">Operation name</string>
+    <string name="capability_operation_help">Use letters, numbers, underscores or hyphens, up to 64 characters. Names must be unique.</string>
+    <string name="capability_skill_help">Write instructions and steps, or paste SKILL.md content. The model reads these instructions and uses other enabled tools. Bundled scripts are not installed or executed.</string>
+    <string name="capability_skill_content">Skill instructions (Markdown)</string>
+    <string name="capability_mcp_help">Supports HTTPS Streamable HTTP and manual authentication headers. Sync the tool catalog before enabling. Local stdio, legacy SSE transport and OAuth sign-in are not supported.</string>
+    <string name="capability_endpoint">Service URL (HTTPS)</string>
+    <string name="capability_headers">Headers JSON (string values; encrypted at rest)</string>
+    <string name="capability_sync_mcp">Connect and sync tools</string>
+    <string name="capability_sync_success">Tool catalog synced. Save to apply.</string>
+    <string name="capability_web_help">Uses DeepSeek search and page-reading APIs. The key is saved independently of the chat model. Enabled conversations may use these APIs and incur provider charges. Save a key, then enable Web search in the chat input.</string>
+    <string name="error_tools_unavailable">This connection does not support tool calls. Select a compatible connection or disable capabilities.</string>
+    <string name="error_capability_configuration">Invalid capability configuration. Check unique operation names, HTTPS URL, JSON, timeout and the MCP catalog.</string>
+    <string name="conversation_protocol">Conversation protocol</string>
+    <string name="protocol_chat_completions">OpenAI-compatible · Chat Completions API</string>
+    <string name="protocol_responses">OpenAI-compatible · Responses API</string>
+    <string name="protocol_anthropic_messages">Anthropic-compatible · Messages API</string>
+    <string name="conversation_protocol_help">Choose the protocol supported by your service. Provider presets supply defaults only. Enter an API root with its version prefix, or a full generation endpoint.</string>
+    <string name="anthropic_api_version">Anthropic API version (anthropic-version)</string>
+    <string name="reasoning_format">Reasoning parameter format (Chat Completions extension)</string>
+    <string name="reasoning_format_none">Do not send reasoning parameters</string>
+    <string name="test_model_id">Test model</string>
+    <string name="choose_test_model">Choose a test model from catalog</string>
+    <string name="model_logo">Model logo</string>
+    <string name="model_logo_automatic">Automatic</string>
+    <string name="model_logo_generic">Generic icon</string>
+    <string name="advanced_settings">Advanced settings</string>
+    <string name="connection_test_hint">Testing verifies the connection and may incur API charges.</string>
+    <string name="connection_ready_models">Connected · %1$d models available</string>
+    <string name="custom_connection_address_help">Custom services require an API URL. Other options can keep their defaults.</string>
+    <string name="test_model_help">Leave blank to select automatically. Fill in only if the service has no model catalog or you need a specific model.</string>
+    <string name="web_search">Web search</string>
+    <string name="web_search_enabled">Web search is on</string>
+    <string name="web_search_disabled">Web search is off</string>
+    <string name="web_search_setup_required">Configure an API key in Settings → Models → Capabilities → Web search and reading settings before enabling web search.</string>
+    <string name="web_search_type_required">Allow Function Call capabilities in Settings → Models → Capabilities before enabling web search.</string>
+    <string name="capability_create_skill">Create skills</string>
+    <string name="capability_delete_skill">Delete skills</string>
+    <string name="error_capability_conflict">This capability has changed. Reopen the editor before saving.</string>
+    <string name="skill_management">Manage skills</string>
+    <string name="skill_count">%1$d skills</string>
+    <string name="skill_add">Add skill</string>
+    <string name="skill_empty">No skills yet. Add one below or create one in a conversation.</string>
+    <string name="skill_management_help">Manage manually added and conversation-created skills here. Individual switches apply to the next conversation turn.</string>
+    <string name="skill_category_disabled">The Skills category is off. You can still manage skills; enabled skills become available when the category is turned on.</string>
 </resources>

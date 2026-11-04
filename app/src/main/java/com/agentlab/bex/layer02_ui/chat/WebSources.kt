@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import com.agentlab.bex.R
 import com.agentlab.bex.layer02_ui.components.*
-import com.agentlab.bex.layer05_common.model.WebEvidence
+import com.agentlab.bex.layer06_common.model.WebEvidence
 
 /** Only actual tool-returned URLs are listed; the menu uses the shared anchored dropdown. */
 @Composable

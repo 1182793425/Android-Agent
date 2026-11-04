@@ -34,6 +34,7 @@ object BexMotion {
     val welcome @Composable get() = pair(R.integer.bex_motion_welcome_enter_ms, R.integer.bex_motion_welcome_exit_ms,
         R.fraction.bex_motion_welcome_enter_alpha, R.fraction.bex_motion_welcome_exit_alpha)
     val control @Composable get() = menu
+    val logoStartScale @Composable get() = BexAppearanceValue.fraction(R.fraction.bex_motion_logo_start_scale)
     val addIconRotation @Composable get() = BexAppearanceValue.integer(R.integer.bex_motion_add_icon_rotation_degrees).toFloat()
     val chevronRotation @Composable get() = BexAppearanceValue.integer(R.integer.bex_motion_chevron_rotation_degrees).toFloat()
     val scrimAlpha @Composable get() = BexAppearanceValue.fraction(R.fraction.bex_motion_scrim_max_alpha)

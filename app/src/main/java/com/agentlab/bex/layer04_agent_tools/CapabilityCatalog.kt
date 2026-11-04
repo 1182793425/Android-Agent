@@ -1,0 +1,75 @@
+package com.agentlab.bex.layer04_agent_tools
+
+import com.agentlab.bex.layer04_agent_tools.capabilities.websearch.WebSearch
+import com.agentlab.bex.layer04_agent_tools.capabilities.mcpservice.McpService
+import com.agentlab.bex.layer04_agent_tools.capabilities.skill.Skill
+import com.agentlab.bex.layer04_agent_tools.capabilities.mcpservice.src.McpHttpClient
+import com.agentlab.bex.layer06_common.model.*
+import com.agentlab.bex.layer06_common.network.HttpTransport
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+/** 配置定义在工具层转换为真实能力对象；Loop 只接收统一接口。 */
+object CapabilityCatalog {
+    fun create(settings: AiSettings): List<AgentTool> = listOf(WebSearch(timeoutMs = settings.webSearch.timeoutMs)) + settings.capabilities.filter {
+        it.enabled && it.type != CapabilityType.FUNCTION_CALL && settings.capabilityEnabled(it.type)
+    }.mapNotNull { config -> when (config.type) {
+        CapabilityType.FUNCTION_CALL -> null
+        CapabilityType.MCP -> McpService(config)
+        CapabilityType.SKILL -> Skill(config)
+    } }
+
+    fun valid(config: CapabilityConfig): Boolean = runCatching {
+        require(config.id.matches(Regex("[a-zA-Z0-9-]{1,64}")))
+        require(config.name.isNotBlank() && config.name.length <= 128)
+        require(config.timeoutMs in 100..300_000L && config.description.length <= 4000)
+        when (config.type) {
+            CapabilityType.SKILL -> {
+                require(config.skillContent.isNotBlank() && config.skillContent.length <= 60_000)
+                require(config.operation.matches(Regex("[a-zA-Z0-9_-]{1,64}")))
+            }
+            CapabilityType.FUNCTION_CALL -> {
+                // 函数调用只能由开发者实现并注册，旧版用户 HTTP 配置不再执行。
+                return false
+            }
+            CapabilityType.MCP -> {
+                require(HttpTransport.validEndpoint(config.endpoint))
+                headers(config)
+                require(config.operations.size <= 100)
+            }
+        }
+        true
+    }.getOrDefault(false)
+
+    val reservedOperations = setOf("web_search", "web_fetch", "android_shell", "create_skill", "delete_skill")
+
+    fun validSkill(config: CapabilityConfig): Boolean = config.type == CapabilityType.SKILL && valid(config) &&
+        config.operation !in reservedOperations && !config.operation.startsWith("mcp_")
+
+    fun headers(config: CapabilityConfig): Map<String, String> {
+        require(config.headers.length <= 16_000)
+        val json = JSONObject(config.headers)
+        return json.keys().asSequence().associateWith { name ->
+            require(name.matches(Regex("[a-zA-Z0-9!#$%&'*+.^_`|~-]+")))
+            require(name.lowercase() !in setOf("host", "content-length", "transfer-encoding", "connection", "mcp-session-id", "mcp-protocol-version"))
+            val value = json.get(name) as? String ?: throw IllegalArgumentException("请求头必须为字符串")
+            require(value.none { it.isISOControl() })
+            value
+        }
+    }
+
+    fun operationName(config: CapabilityConfig, remote: String): String = "mcp_" +
+        config.id.replace("-", "").take(16) + "_" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest(remote.toByteArray(Charsets.UTF_8)).take(12).joinToString("") { "%02x".format(it) }
+
+    /** 同步只在用户明确操作时发起；目录保存后才向聊天提供可发现操作。 */
+    suspend fun inspectMcp(config: CapabilityConfig, settings: AiSettings): List<CapabilityOperation> {
+        require(config.type == CapabilityType.MCP && valid(config))
+        val context = ToolContext(settings)
+        return try {
+            withTimeout(config.timeoutMs) { McpHttpClient(config, context).useSession { listTools() } }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { context.releaseResources() }
+        }
+    }
+}

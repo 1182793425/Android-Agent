@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer06_common.model.*
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -77,11 +77,13 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         toolExchanges = ChatEvidenceJson.readTrace(item.optJSONArray("toolExchanges")),
         reasoningText = item.optString("reasoningText").takeIf { it.isNotEmpty() },
         requestedModel = item.optString("requestedModel").takeIf { it.isNotEmpty() },
+        toolExecutions = ToolExecutionJson.read(item.optJSONArray("toolExecutions")),
     )
     private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
         .put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
         .put("webEvidence", ChatEvidenceJson.writeWeb(message.webEvidence)).put("toolExchanges", ChatEvidenceJson.writeTrace(message.toolExchanges))
         .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")
+        .put("toolExecutions", ToolExecutionJson.write(message.toolExecutions))
 
     private fun writeMessage(db: SQLiteDatabase, conversationId: String, position: Int, item: JSONObject) {
         val id = item.getString("id")

@@ -4,14 +4,52 @@
     <string name="chat_title">BEX</string>
     <string name="chat_input_hint">发消息给 BEX…</string>
     <string name="chat_send">发送</string>
+    <string name="theme_mode">显示模式</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">明亮模式</string>
+    <string name="theme_dark">暗黑模式</string>
+    <string name="theme_mode_help">选择后立即保存并应用，仅影响本应用。</string>
+    <string name="markdown_code">代码</string>
+    <string name="markdown_copy">复制</string>
+    <string name="tool_activity">工具执行记录</string>
+    <string name="tool_activity_count">使用了 %1$d 次工具</string>
+    <string name="tool_web_read">读取网页</string>
+    <string name="tool_starting">开始调用</string>
+    <string name="tool_validating">检查参数</string>
+    <string name="tool_connecting">连接服务</string>
+    <string name="tool_searching">搜索中</string>
+    <string name="tool_reading">读取中</string>
+    <string name="tool_executing">执行中</string>
+    <string name="tool_loading">加载技能</string>
+    <string name="tool_saving">保存技能</string>
+    <string name="tool_deleting">删除技能</string>
+    <string name="tool_releasing">释放资源</string>
+    <string name="tool_succeeded">已完成</string>
+    <string name="tool_failed">执行失败</string>
+    <string name="tool_timeout">已超时</string>
+    <string name="tool_cancelled">已取消</string>
+    <string name="tool_cached">使用本轮缓存</string>
+    <string name="tool_elapsed">%1$s · %2$d 秒</string>
+    <string name="tool_percent">进度 %1$d%%</string>
+    <string name="tool_bytes">已收集 %1$d 字节输出</string>
+    <string name="tool_characters">已读取 %1$d 字符</string>
+    <string name="conversation_preparing">正在检查对话配置</string>
+    <string name="conversation_waiting">等待模型响应</string>
+    <string name="conversation_thinking">正在思考</string>
+    <string name="conversation_responding">正在生成回答</string>
+    <string name="conversation_using_tool">正在调用工具</string>
+    <string name="conversation_completed">回答完成</string>
+    <string name="conversation_failed">本轮未完成，可重试</string>
+    <string name="conversation_cancelled">已停止输出，可重试</string>
+    <string name="chat_stop">停止输出</string>
     <string name="chat_new_conversation">新对话</string>
     <string name="chat_model_disconnected">尚未连接模型</string>
     <string-array name="chat_welcome_messages">
-        <item>👋 有什么可以帮你？</item>
-        <item>💬 今天想聊些什么？</item>
-        <item>💡 从一个想法开始吧</item>
-        <item>😊 很高兴见到你</item>
-        <item>✨ 一起探索新可能</item>
+        <item>有什么可以帮你？</item>
+        <item>今天想聊些什么？</item>
+        <item>从一个想法开始吧</item>
+        <item>很高兴见到你</item>
+        <item>一起探索新可能</item>
     </string-array>
     <string name="sessions_title">会话管理</string>
     <string name="settings_title">设置</string>
@@ -71,12 +109,6 @@
     <string name="connection_settings">模型管理</string>
     <string name="connection_settings_description">管理模型、连接方式与访问凭据</string>
     <string name="connection_adapter">连接适配器</string>
-    <string name="greeting_morning_emoji">🌅</string>
-    <string name="greeting_day_emoji">☀️</string>
-    <string name="greeting_noon_emoji">🍽️</string>
-    <string name="greeting_afternoon_emoji">☕</string>
-    <string name="greeting_evening_emoji">🌇</string>
-    <string name="greeting_night_emoji">🌙</string>
     <string name="control_expanded">已展开</string>
     <string name="control_collapsed">已收起</string>
     <string name="collapse_actions">收起添加菜单</string>
@@ -106,7 +138,7 @@
     <string name="use_model_profile">保存并使用此模型</string>
     <string name="delete_profile_title">删除连接？</string>
     <string name="delete_profile_body">只删除此连接的本地配置，不会删除聊天记录。</string>
-    <string name="provider_presets">服务商预设</string>
+    <string name="provider_presets">运营提供商</string>
     <string name="custom_provider">自定义服务商</string>
     <string name="profile_name">连接名称</string>
     <string name="provider_identifier">Provider 标识</string>
@@ -170,9 +202,68 @@
     <string name="combined_test_help">测试会拉取并缓存模型目录，可能产生少量费用。具体模型在聊天输入框中按“连接 → 模型”选择。</string>
     <string name="choose_connection">选择连接</string>
     <string name="no_models_cached">此连接暂无模型，请在连接设置中测试连接。</string>
-    <string name="web_search_and_read">启动网页搜索与读取</string>
-    <string name="error_web_unavailable">当前连接尚不支持网页搜索与读取，请使用 DeepSeek 官方连接或关闭此开关。</string>
+    <string name="error_web_unavailable">网页能力未正确配置，请在能力管理中检查厂商与 API Key。</string>
     <string name="web_sources_count">网页来源（%1$d）</string>
     <string name="web_no_sources">本次未获取可用的网页来源</string>
     <string name="error_open_web_page">无法打开此网页</string>
+    <string name="capability_management">能力管理</string>
+    <string name="capability_management_help">分类开关控制整类能力；单项开关保留各能力的启用偏好。更改从下一轮对话生效。</string>
+    <string name="capability_function">函数调用</string>
+    <string name="capability_mcp">MCP 服务</string>
+    <string name="capability_skill">技能</string>
+    <string name="capability_enabled">启用此能力</string>
+    <string name="capability_web_settings">网页搜索与读取配置</string>
+    <string name="capability_commandline">安卓命令行</string>
+    <string name="capability_add">添加 %1$s</string>
+    <string name="capability_edit">编辑配置</string>
+    <string name="capability_tool_count">已同步工具：%1$d</string>
+    <string name="capability_delete_title">删除能力</string>
+    <string name="capability_delete_body">删除此能力配置及本机保存的凭据？</string>
+    <string name="capability_name">能力名称</string>
+    <string name="capability_description">用途说明（供模型选择能力）</string>
+    <string name="capability_timeout">执行时限（毫秒，100–300000）</string>
+    <string name="capability_operation">调用名称</string>
+    <string name="capability_operation_help">仅使用英文字母、数字、下划线或短横线，最长 64 字符；不可与已有工具重名。</string>
+    <string name="capability_skill_help">填写技能说明与步骤，或粘贴 SKILL.md 正文。模型调用后读取说明，再结合其他已启用工具完成任务；不安装或执行附带脚本。</string>
+    <string name="capability_skill_content">技能正文（Markdown）</string>
+    <string name="capability_mcp_help">支持 HTTPS Streamable HTTP 服务和手动认证请求头。先同步工具目录，再保存并启用。暂不支持本地 stdio、旧版 SSE 传输或 OAuth 登录。</string>
+    <string name="capability_endpoint">服务地址（HTTPS）</string>
+    <string name="capability_headers">请求头 JSON（字符串键值，可填写认证信息，加密保存）</string>
+    <string name="capability_sync_mcp">连接并同步工具目录</string>
+    <string name="capability_sync_success">工具目录同步成功，请保存配置。</string>
+    <string name="capability_web_help">当前支持 DeepSeek 独立搜索与正文读取接口。密钥独立保存，与聊天模型无关；启用后允许对话按需使用，可能产生厂商费用。填写密钥并保存后，在聊天输入区点击“网页搜索”开启。</string>
+    <string name="error_tools_unavailable">当前模型连接不支持工具调用，请切换支持 Function Call 的连接，或关闭能力。</string>
+    <string name="error_capability_configuration">能力配置无效，请检查调用名称是否重复、HTTPS 地址、JSON 格式、超时时间及 MCP 工具目录。</string>
+    <string name="conversation_protocol">对话协议</string>
+    <string name="protocol_chat_completions">OpenAI 兼容 · Chat Completions API</string>
+    <string name="protocol_responses">OpenAI 兼容 · Responses API</string>
+    <string name="protocol_anthropic_messages">Anthropic 兼容 · Messages API</string>
+    <string name="conversation_protocol_help">按服务实际支持的协议选择。厂商预设只提供默认配置，不代表支持所有协议；地址可填写带版本前缀的 API 根地址或完整生成端点。</string>
+    <string name="anthropic_api_version">Anthropic API 版本（anthropic-version）</string>
+    <string name="reasoning_format">思考参数格式（Chat Completions 扩展）</string>
+    <string name="reasoning_format_none">不发送思考参数</string>
+    <string name="test_model_id">测试模型</string>
+    <string name="choose_test_model">从目录选择测试模型</string>
+    <string name="model_logo">模型图标</string>
+    <string name="model_logo_automatic">自动匹配</string>
+    <string name="model_logo_generic">通用图标</string>
+    <string name="advanced_settings">高级设置</string>
+    <string name="connection_test_hint">测试将验证连接，可能产生少量 API 费用。</string>
+    <string name="connection_ready_models">连接成功 · 已发现 %1$d 个模型</string>
+    <string name="custom_connection_address_help">自定义服务需要填写接口地址，其他选项可保留默认值。</string>
+    <string name="test_model_help">留空时自动选择。仅在服务不提供模型列表，或需要指定模型时填写。</string>
+    <string name="web_search">网页搜索</string>
+    <string name="web_search_enabled">网页搜索已开启</string>
+    <string name="web_search_disabled">网页搜索已关闭</string>
+    <string name="web_search_setup_required">请先到“设置 → 模型 → 能力管理 → 网页搜索与读取配置”填写 API Key，再开启网页搜索。</string>
+    <string name="web_search_type_required">请先在“设置 → 模型 → 能力管理”中允许使用 Function Call 类能力，再开启网页搜索。</string>
+    <string name="capability_create_skill">创建技能</string>
+    <string name="capability_delete_skill">删除技能</string>
+    <string name="error_capability_conflict">技能或能力配置已变更，请重新打开编辑页面后再保存。</string>
+    <string name="skill_management">管理技能</string>
+    <string name="skill_count">共 %1$d 个技能</string>
+    <string name="skill_add">添加技能</string>
+    <string name="skill_empty">还没有技能，可在下方添加，或通过对话创建。</string>
+    <string name="skill_management_help">手动添加和对话创建的技能统一在此管理。单项启停从下一轮对话生效。</string>
+    <string name="skill_category_disabled">技能总开关已关闭。可继续管理这些技能，开启总开关后，已启用的技能才会提供给对话。</string>
 </resources>

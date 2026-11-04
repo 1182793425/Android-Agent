@@ -2,14 +2,19 @@
 
 基于 Compose Foundation、UI 和 Animation，自行管理视觉与交互，不依赖 Material 组件。
 
+- `BexAppLogo.kt`：软件品牌 Logo，与系统启动图使用同源素材；欢迎区和加载页共用品牌尺寸，侧栏复用小规格。启动过渡位于 `startup/BexStartupScreen.kt`，轻微缩放与淡出均使用 BexMotion，退出后卸载，不保留持续动画。
+
+- `BexModelLogo.kt`：模型图片显示、预制 Logo 目录与自动匹配。品牌图片保留原色，以 Crop 铺满圆形裁剪区域；列表使用 BexStyle.icon，当前模型按钮通过 fillContainer 填满原有控件区域。通用图标使用主题色。
+- `BexForm.kt`：统一字段标签、下方说明、输入/选择共用外框 BexInputSurface 与高级设置入口；BexField 和 BexDropdown 共用标签→控件→说明顺序。
 - `BexTheme.kt`：不可变深浅色主题、字体样式。
+- `BexDisplayMode.kt`：根据已保存的显示模式切换应用资源的 night 配置，统一复用两份颜色 XML；与 BexLanguage 嵌套提供资源，不重建页面或覆盖输入草稿。
 - `BexControls.kt`：文字、面板、按钮、图标、顶部栏、分隔线及设置输入框。
 - `BexOverlays.kt`：侧边抽屉、确认弹窗和加载指示器。
 - 聊天专用的状态型输入组合留在 `chat/ChatInput.kt`，使用 Foundation BasicTextField；业务流程仍交给执行层。
 
 ## 使用约束
 
-页面复用上述基础组件。文字仅维护在 `app/src/main/language/cn.xml` 和 `en.xml`，构建后通过 Android 多语言资源 ID 引用；按钮维持至少 48dp 点击区域，使用 Foundation 点击语义支持焦点、键盘和无障碍。输入、选择、滚动及输入法交互交给 Foundation。确认与关于信息使用 Compose UI Dialog；侧栏与页面转场在同一 Activity 窗口中进行，支持系统返回并隔离底层可访问语义。
+页面复用上述基础组件。文字仅维护在 `app/src/main/language/cn.xml` 和 `en.xml`，构建后通过 Android 多语言资源 ID 引用；按钮点击区域统一使用 BexStyle.touch/compactTouch，使用 Foundation 点击语义支持焦点、键盘和无障碍。输入、选择、滚动及输入法交互交给 Foundation。确认与关于信息使用 Compose UI Dialog；侧栏与页面转场在同一 Activity 窗口中进行，支持系统返回并隔离底层可访问语义。
 
 输入的文本读取局限于编辑器、占位符和发送按钮。欢迎语、抽屉位移与透明度在 graphicsLayer 阶段读取动画状态；加载指示器在 Canvas 绘制阶段读取动画状态。不为按钮叠加涟漪、阴影或尺寸动画。消息和会话列表使用稳定 key 与 contentType。
 
@@ -69,7 +74,7 @@
 
 菜单按钮图标使用 BexAnimatedMenuIcon：ADD 保留横线、竖线旋转并淡出，CHEVRON 使用同一张图标旋转到另一方向。动画状态只在 graphicsLayer 读取，连续点击从当前位置反向，不移除和重建图标。BexMotion.control 复用菜单进出时长/曲线/透明度端点，旋转角度同样集中在 dimens.xml。
 
-设置分组标题必须位于选项卡片外部；标题使用既有 BexMenuHeading，下面卡片仅包含选项。首页顺序为模型、通用、关于；外观页仅展示统一资源参数，源代码入口的外部跳转通过执行层回调完成。
+设置分组标题必须位于选项卡片外部；标题使用 BexFormLabel，BexMenuHeading 仅用于菜单。首页顺序为模型、通用、关于；外观页仅展示统一资源参数，源代码入口的外部跳转通过执行层回调完成。
 
 
 ## 设置选择器与三级编辑器
@@ -77,10 +82,14 @@
 - `BexDropdown` 是统一的服务商/模型选择器：锚点等宽 Popup，不把选项插入表单流，复用 `BexInputMenu`、`BexMotion.menu` 与 `BexShapes`。长列表通过带稳定 key 的 LazyColumn 按需组合，选中项重复点击不触发选择回调；页面退出关闭浮层。
 - `BexPageOverlay(keepComposed = true)` 支持预先组合并保留编辑页，隐藏时屏蔽焦点/无障碍，仍在绘制阶段读取动画进度。`onOpened` 表示进入过渡真正结束；不要在动画第一帧创建大型表单或重置滚动。
 - `BexRetainedPage` 只在完全被上层覆盖时跳过底页绘制，保留其组合/列表状态；上层开始退出就恢复绘制，避免返回时空白。
-- 设置底部操作通过 `SettingsFrame.footer` 固定承载；模型编辑页保存/删除等权重并排，测试连接为内容区整行按钮。
+- 设置底部操作通过 `SettingsListFrame.footer` 固定承载；模型编辑页保存/删除等权重并排，测试连接为内容区整行按钮。
 
 
 选择器等宽约束：`BexDropdown` 自己持有标题、可见外框和浮层锚点；锚点宽度在内容内缩之前读取，浮层复用同一宽度。页面不得再用带内边距的 `SettingsGroup` 等外框包裹选择器，否则外框与菜单会相差两侧内缩宽度。
 
 
 模型菜单层级：`BexComposerMenu.lazyContent` 提供惰性菜单插槽；连接列表与具体模型列表复用 `BexInputMenu`，通过 `BexMenuState.navigate` 在旧层退出后显示新层，保留统一宽度、圆角、位移和透明度。模型菜单按钮按整个菜单组反映展开状态；二级返回先回到连接列表，不直接关闭输入区域或底层聊天。
+
+BexChoice 可通过 imageResource 提供图片，BexDropdown 在选中值和选项行统一展示。连接使用 logoKey 保存展示偏好，空值表示自动、generic 表示通用图标；不存储构建生成的资源整数 ID，也不将 Logo 选择计入连接指纹。
+
+表单内容左边界统一为 BexStyle.formInset（activeInset + md）。SettingsGroup 的标题与卡片内部文字对齐；卡片内的行保留 md，独立表单开关使用 inPanel=false。分组标题上下使用 sectionGap（lg），字段内部使用 fieldGap（sm）；标题不另加纵向 padding，隐藏提示不注册空列表项。详细规范见[界面设计规范](../../../../../../../../../docs/ui-guidelines.md)。

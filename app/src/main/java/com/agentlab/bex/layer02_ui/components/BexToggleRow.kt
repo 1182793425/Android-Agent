@@ -15,10 +15,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 
-/** Entire setting row is one switch target. The indicator shares the global control motion. */
+/** 每行独立持有按压与动画状态，单项保存只锁定交互，不切换文字和轨道颜色。 */
 @Composable
 fun BexToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true) {
+    modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, inPanel: Boolean = true) {
     val colors = BexTheme.colors
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
@@ -29,9 +29,9 @@ fun BexToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> 
     val trackWidth = trackHeight + BexStyle.sm * 2
     Row(modifier.fillMaxWidth().heightIn(min = BexStyle.menuRow).clip(BexShapes.active)
         .background(if (pressed) colors.selected else androidx.compose.ui.graphics.Color.Transparent)
-        .toggleable(checked, interactionSource = interactions, indication = null, enabled = enabled,
+        .toggleable(checked, interactionSource = interactions, indication = null, enabled = enabled && !busy,
             role = Role.Switch, onValueChange = onCheckedChange)
-        .padding(horizontal = BexStyle.md, vertical = BexStyle.sm), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = if (inPanel) BexStyle.md else BexStyle.formInset, vertical = BexStyle.sm), verticalAlignment = Alignment.CenterVertically) {
         BexText(label, Modifier.weight(1f), color = if (enabled) colors.text else colors.muted)
         Spacer(Modifier.width(BexStyle.md))
         Canvas(Modifier.width(trackWidth).height(trackHeight)) {

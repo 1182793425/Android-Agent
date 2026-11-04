@@ -103,26 +103,33 @@ fun BexDivider() { Box(Modifier.fillMaxWidth().height(BexStyle.border).backgroun
 /** 设置输入框使用 Foundation 编辑器；仅编辑器及其直属状态订阅输入变化。 */
 @Composable
 fun BexField(value: String, onValueChange: (String) -> Unit, label: String, secret: Boolean = false,
-    keyboardType: KeyboardType = if (secret) KeyboardType.Password else KeyboardType.Text) {
+    keyboardType: KeyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+    singleLine: Boolean = true, enabled: Boolean = true, helper: String? = null) {
     val colors = BexTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-        BexText(label, style = BexTheme.caption, color = colors.muted)
+    BexFormField(label, helper = helper) {
         BasicTextField(
-            value = value, onValueChange = onValueChange, singleLine = true,
-            modifier = Modifier.fillMaxWidth().heightIn(min = BexStyle.touch)
-                .border(BexStyle.border, colors.border, BexShapes.panel).padding(BexStyle.lg),
+            value = value, onValueChange = onValueChange, singleLine = singleLine, enabled = enabled,
+            minLines = 1, maxLines = if (singleLine) 1 else 8,
+            modifier = Modifier.fillMaxWidth(),
             textStyle = BexTheme.body.copy(color = colors.text), cursorBrush = SolidColor(colors.text),
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            decorationBox = { editor ->
+                // 最小触控高度由外框承担，不能传给文字编辑器制造多余的内部留白。
+                BexInputSurface(alignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+                    editor()
+                }
+            },
         )
     }
 }
 
-/** 底栏统一 48dp 交互区、40dp 可见控件，圆形与文字胶囊共享同一高度和对齐线。 */
+/** 圆形与文字按钮共享尺寸；紧凑规格仅由需要缩小的工具栏显式启用。 */
 @Composable
 fun BexToolButton(
     onClick: () -> Unit, description: String, modifier: Modifier = Modifier,
-    enabled: Boolean = true, filled: Boolean = false, circular: Boolean = false, expanded: Boolean? = null,
+    enabled: Boolean = true, filled: Boolean = false, circular: Boolean = false, expanded: Boolean? = null, busy: Boolean = false,
+    compact: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val stateLabel = expanded?.let { stringResource(if (it) R.string.control_expanded else R.string.control_collapsed) }
@@ -130,21 +137,23 @@ fun BexToolButton(
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val shape = if (circular) BexShapes.circle else BexShapes.active
+    val touchSize = if (compact) BexStyle.compactTouch else BexStyle.touch
+    val controlSize = if (compact) BexStyle.compactControl else BexStyle.control
     val background = when {
         filled -> colors.accent.copy(alpha = if (!enabled) 0.35f else if (pressed) 0.8f else 1f)
         pressed || expanded == true -> colors.selected
         else -> colors.selected.copy(alpha = 0.45f)
     }
-    Box(modifier.heightIn(min = BexStyle.touch).widthIn(min = BexStyle.touch)
+    Box(modifier.heightIn(min = touchSize).widthIn(min = touchSize)
         .semantics {
             contentDescription = description
             if (stateLabel != null) stateDescription = stateLabel
         }
-        .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        .clickable(interactionSource = interactions, indication = null, enabled = enabled && !busy, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
-        Row(Modifier.then(if (circular) Modifier.size(BexStyle.control) else Modifier.heightIn(min = BexStyle.control))
+        Row(Modifier.then(if (circular) Modifier.size(controlSize) else Modifier.heightIn(min = controlSize))
             .clip(shape).background(background)
-            .then(if (circular) Modifier else Modifier.padding(horizontal = BexStyle.md, vertical = BexStyle.xs)),
+            .then(if (circular) Modifier else Modifier.padding(horizontal = if (compact) BexStyle.sm else BexStyle.md, vertical = BexStyle.xs)),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, content = content)
     }
 }
@@ -152,9 +161,10 @@ fun BexToolButton(
 @Composable
 fun BexCircleButton(
     onClick: () -> Unit, description: String, modifier: Modifier = Modifier,
-    enabled: Boolean = true, filled: Boolean = false, expanded: Boolean? = null, content: @Composable BoxScope.() -> Unit,
+    enabled: Boolean = true, filled: Boolean = false, expanded: Boolean? = null, compact: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
 ) {
-    BexToolButton(onClick, description, modifier, enabled, filled, circular = true, expanded = expanded) {
+    BexToolButton(onClick, description, modifier, enabled, filled, circular = true, expanded = expanded, compact = compact) {
         Box(contentAlignment = Alignment.Center, content = content)
     }
 }

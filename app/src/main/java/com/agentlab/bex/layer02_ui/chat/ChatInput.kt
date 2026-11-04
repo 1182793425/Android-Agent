@@ -9,9 +9,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import com.agentlab.bex.R
 import com.agentlab.bex.layer02_ui.components.*
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer06_common.model.*
 
 /** 业务层只组装插槽与菜单，统一布局、尺寸、点击态和选项样式由组件库负责。 */
 @Composable
@@ -19,6 +22,8 @@ internal fun ChatInput(
     inputState: TextFieldState, menuState: BexMenuState, focusRequester: FocusRequester, onSend: (String) -> Unit,
     sendingEnabled: Boolean, settings: AiSettings, selectionEnabled: Boolean,
     onModel: (String, String) -> Unit, onThinking: (ThinkingEffort) -> Unit,
+    onWebSearch: (Boolean) -> Unit, webSearchBusy: Boolean,
+    responding: Boolean, onStop: () -> Unit,
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
 ) {
@@ -36,29 +41,52 @@ internal fun ChatInput(
     val actionsExpanded = menuState.isRequested(ACTIONS)
     val thinkingExpanded = menuState.isRequested(THINKING)
     val modelsExpanded = menuState.isRequestedGroup(MODELS)
+    val selectedConnection = settings.profiles.firstOrNull { it.id == settings.selectedProfileId }
+    val webEnabled = settings.webSearchAndReadEnabled && settings.capabilityEnabled(CapabilityType.FUNCTION_CALL) && settings.webSearch.apiKey.isNotBlank()
+    val webState = stringResource(if (webEnabled) R.string.web_search_enabled else R.string.web_search_disabled)
+    var webNotice by remember { mutableStateOf<Int?>(null) }
     BexComposer(
         modifier = modifier,
         editor = { BexMessageEditor(inputState, focusRequester, stringResource(R.string.chat_input_hint)) },
         leading = {
             BexCircleButton({ menuState.toggle(menus.first { it.id == ACTIONS }) },
-                stringResource(if (actionsExpanded) R.string.collapse_actions else R.string.input_actions), expanded = actionsExpanded) {
+                stringResource(if (actionsExpanded) R.string.collapse_actions else R.string.input_actions), expanded = actionsExpanded, compact = true) {
                 BexAnimatedMenuIcon(BexMenuIconKind.ADD, actionsExpanded)
             }
             BexToolButton(onClick = { menuState.toggle(menus.first { it.id == THINKING }) },
-                description = stringResource(R.string.thinking_control, thinking), enabled = selectionEnabled, expanded = thinkingExpanded) {
+                description = stringResource(R.string.thinking_control, thinking), enabled = selectionEnabled, expanded = thinkingExpanded, compact = true) {
                 BexText(thinking, style = BexTheme.control)
                 Spacer(Modifier.width(BexStyle.xs))
                 BexAnimatedMenuIcon(BexMenuIconKind.CHEVRON, thinkingExpanded)
+            }
+            BexToolButton(onClick = {
+                close()
+                when {
+                    webEnabled -> onWebSearch(false)
+                    !settings.capabilityEnabled(CapabilityType.FUNCTION_CALL) -> webNotice = R.string.web_search_type_required
+                    settings.webSearch.apiKey.isBlank() -> webNotice = R.string.web_search_setup_required
+                    else -> onWebSearch(true)
+                }
+            }, description = stringResource(R.string.web_search), enabled = interactive && selectionEnabled,
+                filled = webEnabled, busy = webSearchBusy, compact = true,
+                modifier = Modifier.semantics { selected = webEnabled; stateDescription = webState }) {
+                BexText(stringResource(R.string.web_search), style = BexTheme.control,
+                    color = if (webEnabled) BexTheme.colors.onAccent else BexTheme.colors.muted)
             }
         },
         trailing = {
             BexCircleButton({ if (menuState.isRequestedGroup(MODELS)) close() else menuState.toggle(modelMenu) },
                 if (settings.apiKey.isBlank()) stringResource(R.string.chat_model_disconnected) else
-                    settings.profiles.firstOrNull { it.id == settings.selectedProfileId }?.connectionName().orEmpty() + " · " + settings.model, expanded = modelsExpanded) {
-                BexIcon(R.drawable.ic_model,
-                    null, tint = if (settings.apiKey.isBlank()) BexTheme.colors.muted else BexTheme.colors.brand)
+                    settings.profiles.firstOrNull { it.id == settings.selectedProfileId }?.connectionName().orEmpty() + " · " + settings.model,
+                expanded = modelsExpanded, compact = true) {
+                BexModelLogo(selectedConnection?.providerId.orEmpty(),
+                    modelId = if (settings.apiKey.isBlank()) "" else settings.model,
+                    logoKey = selectedConnection?.logoKey.orEmpty(), fillContainer = true)
             }
-            SendButton(inputState, sendingEnabled, onSend)
+            if (responding) BexCircleButton(onStop, stringResource(R.string.chat_stop),
+                enabled = interactive, filled = true, compact = true) {
+                BexIcon(R.drawable.ic_stop, null, tint = BexTheme.colors.onAccent)
+            } else SendButton(inputState, sendingEnabled, onSend)
         },
         popup = { width ->
             val menu = menuState.current
@@ -74,6 +102,10 @@ internal fun ChatInput(
             }
         },
     )
+    webNotice?.let { message ->
+        BexInfoDialog(stringResource(R.string.web_search), stringResource(message), stringResource(R.string.close),
+            onDismiss = { webNotice = null })
+    }
 }
 
 private const val ACTIONS = "actions"
@@ -98,6 +130,7 @@ private fun chatMenus(
             BexMenuItem(connection.connectionName(), {
                 navigate(connectionModelsMenu(settings, connection, enabled, onModel, close, navigate, connections, connectionTitle, emptyLabel))
             }, subtitle = connection.baseUrl, selected = connection.id == settings.selectedProfileId, enabled = enabled,
+                leading = { BexModelLogo(connection.providerId, logoKey = connection.logoKey) },
                 trailing = { BexIcon(R.drawable.ic_chevron_left, null, Modifier.graphicsLayer { rotationZ = arrowRotation }) })
         }
     }) {}
@@ -118,7 +151,7 @@ private fun chatMenus(
     )
 }
 
-/** Reuse the same popup surface and transition, replacing only the visible menu level. */
+/** 复用同一浮层和过渡，只替换当前可见的菜单层级。 */
 private fun connectionModelsMenu(settings: AiSettings, connection: ModelProfile, enabled: Boolean,
     onModel: (String, String) -> Unit, close: () -> Unit, navigate: (BexComposerMenu) -> Unit,
     parent: BexComposerMenu, backTitle: String, emptyLabel: String): BexComposerMenu {
@@ -132,7 +165,8 @@ private fun connectionModelsMenu(settings: AiSettings, connection: ModelProfile,
             val selected = settings.selectedProfileId == connection.id && connection.model == model.id
             BexMenuItem(model.id, {
                 if (!selected) { onModel(connection.id, model.id); close() }
-            }, selected = selected, enabled = enabled)
+            }, selected = selected, enabled = enabled,
+                leading = { BexModelLogo(connection.providerId, model.id, connection.logoKey) })
         }
     }) {}
 }
@@ -154,7 +188,7 @@ private fun SendButton(state: TextFieldState, enabled: Boolean, onSend: (String)
     BexCircleButton(description = stringResource(R.string.chat_send), onClick = {
         val text = state.text.toString().trim()
         if (enabled && text.isNotEmpty()) { onSend(text); state.clearText() }
-    }, enabled = enabled && hasText, filled = true) {
+    }, enabled = enabled && hasText, filled = true, compact = true) {
         BexIcon(R.drawable.ic_arrow_upward, null, tint = BexTheme.colors.onAccent)
     }
 }
