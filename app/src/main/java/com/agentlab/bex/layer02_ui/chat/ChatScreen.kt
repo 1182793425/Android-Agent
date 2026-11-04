@@ -61,8 +61,9 @@ fun ChatScreen(
         positions.keys.retainAll(retainedIds)
     }
     val inputState = remember(conversationId) { drafts.getOrPut(conversationId) { TextFieldState() } }
+    val initialScrollToEnd = remember(conversationId) { conversationId !in positions }
     val listState = remember(conversationId) {
-        positions.getOrPut(conversationId) { LazyListState(firstVisibleItemIndex = messages.lastIndex.coerceAtLeast(0)) }
+        positions.getOrPut(conversationId) { LazyListState() }
     }
     val menuState = remember { BexMenuState() }
     val inputFocus = remember { FocusRequester() }
@@ -130,6 +131,7 @@ fun ChatScreen(
                                 busy = snapshot.busyId == conversationId,
                                 conversationId = conversationId,
                                 listState = listState,
+                                initialScrollToEnd = initialScrollToEnd,
                                 modifier = Modifier
                                     .weight(1f)
                                     .align(Alignment.CenterHorizontally)

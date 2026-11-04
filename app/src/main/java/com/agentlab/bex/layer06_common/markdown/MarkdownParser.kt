@@ -4,6 +4,7 @@ import java.net.URI
 
 /** 单消息解析会话：追加时只解析未完成尾块，已提交的块实例保持不变。 */
 class MarkdownParser {
+    private val renderIndex = MarkdownRenderIndex()
     private var previous = ""
     private var stableEnd = 0
     private var stable = emptyList<MarkdownBlock>()
@@ -88,7 +89,7 @@ class MarkdownParser {
         stable = blocks.take(committed)
         stableEnd = committedEnd
         previous = source
-        return MarkdownDocument(source, blocks)
+        return MarkdownDocument(source, blocks, renderIndex.build(blocks))
     }
 
     private fun startsBlock(line: String) = headingPattern.containsMatchIn(line) || fencePattern.containsMatchIn(line) ||

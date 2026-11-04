@@ -2,7 +2,6 @@ package com.agentlab.bex.layer02_ui.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -119,7 +118,7 @@ internal fun ModelManagementScreen(snapshot: ChatSnapshot, runtime: ExecutionRun
     BackHandler(enabled = active && editorOpen, onBack = closeEditor)
     Box(Modifier.fillMaxSize()) {
         BexRetainedPage(editorOpen && editorSettled, Modifier.fillMaxSize()) {
-            ModelProfileList(snapshot, onBack, { openEditor(null) }, { openEditor(it) })
+            ModelProfileList(snapshot, runtime, active && !editorOpen, onBack, { openEditor(null) }, { openEditor(it) })
         }
         BexPageOverlay(visible = editorOpen, onBack = closeEditor, backEnabled = active,
             keepComposed = editorPrepared, onOpened = { editorSettled = true }, onClosed = { editorSettled = false; deleting = false }) {
@@ -133,27 +132,37 @@ internal fun ModelManagementScreen(snapshot: ChatSnapshot, runtime: ExecutionRun
         }, onDismiss = { deleting = false })
 }
 
+/** 与搜索模型管理共用列表框架，统一选择器、连接行和底部主操作。 */
 @Composable
-private fun ModelProfileList(snapshot: ChatSnapshot, onBack: () -> Unit, onAdd: () -> Unit, onEdit: (ModelProfile) -> Unit) {
-    BexPanel(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            BexSettingsHeader(stringResource(R.string.connection_settings), onBack)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(BexStyle.lg)) {
-                if (snapshot.settings.profiles.isEmpty()) item { BexFormHint(stringResource(R.string.no_model_profiles)) }
-                items(snapshot.settings.profiles, key = { it.id }, contentType = { "profile" }) { profile ->
-                    BexMenuItem(profile.connectionName(), { onEdit(profile) }, modifier = Modifier.padding(horizontal = BexStyle.activeInset), subtitle = profile.baseUrl,
-                        selected = snapshot.settings.selectedProfileId == profile.id,
-                        leading = { BexModelLogo(profile.providerId, logoKey = profile.logoKey) })
-                }
-            }
-            snapshot.failure?.let { BexText(stringResource(failureText(it)), Modifier.padding(BexStyle.lg), color = BexTheme.colors.error) }
-            // 按钮固定在安全区域底部，连接列表在上方独立滚动。
-            BexButton(onAdd, Modifier.fillMaxWidth().padding(BexStyle.lg), enabled = !snapshot.savingSettings) {
-                BexIcon(R.drawable.ic_add, null)
-                Spacer(Modifier.width(BexStyle.sm))
-                BexText(stringResource(R.string.add_model_profile))
-            }
+private fun ModelProfileList(snapshot: ChatSnapshot, runtime: ExecutionRuntime, active: Boolean, onBack: () -> Unit, onAdd: () -> Unit, onEdit: (ModelProfile) -> Unit) {
+    val listState = rememberLazyListState()
+    val editable = active && !snapshot.savingSettings
+    val options = snapshot.settings.profiles.flatMap { profile -> snapshot.settings.modelsForConnection(profile).map { model ->
+        BexChoice(profile.id + ":" + model.id, profile.connectionName() + " / " + model.id)
+    } }
+    SettingsListFrame(stringResource(R.string.connection_settings), onBack, listState, active = active, footer = {
+        BexButton(onAdd, Modifier.fillMaxWidth().padding(BexStyle.lg), enabled = editable, filled = true) {
+            BexText(stringResource(R.string.add_model_profile), color = BexTheme.colors.onAccent)
         }
+    }) {
+        if (snapshot.settings.profiles.isEmpty()) item(key = "empty", contentType = "hint") {
+            BexFormHint(stringResource(R.string.no_model_profiles))
+        }
+        if (options.isNotEmpty()) item(key = "default_model", contentType = "field") {
+            val selected = snapshot.settings.selectedProfileId.orEmpty() + ":" + snapshot.settings.model
+            BexDropdown(options.firstOrNull { it.id == selected }?.label.orEmpty(), selected, options, { value ->
+                val profile = snapshot.settings.profiles.firstOrNull { value.startsWith(it.id + ":") }
+                if (profile != null) runtime.setDefaultModel(profile.id, value.removePrefix(profile.id + ":"))
+            }, active = active, enabled = editable, title = stringResource(R.string.default_model))
+        }
+        items(snapshot.settings.profiles, key = { it.id }, contentType = { "profile" }) { profile ->
+            BexMenuItem(profile.connectionName(), { onEdit(profile) }, subtitle = profile.baseUrl,
+                enabled = editable, leading = { BexModelLogo(profile.providerId, logoKey = profile.logoKey) })
+        }
+        item(key = "help", contentType = "hint") { BexFormHint(stringResource(R.string.model_management_help)) }
+        snapshot.failure?.let { failure -> item(key = "failure", contentType = "status") {
+            BexFormHint(stringResource(failureText(failure)), color = BexTheme.colors.error)
+        } }
     }
 }
 

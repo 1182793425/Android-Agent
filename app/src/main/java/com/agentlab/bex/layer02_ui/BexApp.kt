@@ -42,7 +42,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                 // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
                 val chatInteractive = startupFinished && !settingsOpen && !drawerOpen
                 BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    ChatScreen(snapshot, runtime.liveState, runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
+                    ChatScreen(snapshot.copy(settings = snapshot.settings.forConversation(snapshot.active)), runtime.liveState, runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
                         runtime::selectModel, runtime::selectThinking, runtime::setWebSearchAndRead,
                         interactive = chatInteractive, onOpenWebPage = onOpenWebPage, onStop = runtime::stopReply)
                 }

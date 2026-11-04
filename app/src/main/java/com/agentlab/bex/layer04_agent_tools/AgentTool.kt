@@ -92,6 +92,9 @@ interface AgentTool {
     val type: CapabilityType
     fun executionDescriptor(call: ToolCall): ToolExecutionDescriptor
 
+    /** 展开节点中的操作详情；注册表统一脱敏，不写入高频执行状态。 */
+    fun invocationDetails(call: ToolCall): String = ToolInvocationPreview.format(call.arguments)
+
     /** 根据当前配置发现可用操作；未启用时返回空列表。 */
     fun discover(settings: AiSettings): List<ToolDefinition>
 

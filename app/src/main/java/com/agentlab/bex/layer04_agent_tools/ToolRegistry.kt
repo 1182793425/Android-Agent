@@ -29,6 +29,9 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
         definitions = discovered.toList()
     }
 
+    fun invocationDetails(call: ToolCall): String = ToolInvocationPreview.sanitize(
+        runCatching { operations[call.name]?.invocationDetails(call) ?: "{}" }.getOrDefault("{}"), settings)
+
     suspend fun execute(call: ToolCall): String = coroutineScope {
         val capability = operations[call.name]
         val reporter = ToolExecutionReporter(call, capability, onStatus)

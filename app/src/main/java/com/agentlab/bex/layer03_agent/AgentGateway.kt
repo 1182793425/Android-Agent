@@ -25,14 +25,27 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         if (settings.apiKey.isBlank() || settings.model.isBlank()) throw AiException(ChatFailure.CONFIGURATION)
         val profile = settings.profiles.firstOrNull { it.id == settings.selectedProfileId } ?: throw AiException(ChatFailure.CONFIGURATION)
         val connection = connections[profile.protocol] ?: throw AiException(ChatFailure.CONFIGURATION)
+        val startedAt = System.nanoTime()
         val pending = ChatMessage(id = messageId, role = ChatRole.ASSISTANT, text = "", provider = profile.providerId,
             model = profile.model, requestedModel = settings.model)
         val progressLock = Any()
         var current = AiProgress("")
         var phase = ConversationPhase.WAITING_MODEL
         val statuses = linkedMapOf<String, ToolExecutionStatus>()
+        val committedTrace = mutableListOf<ConversationTraceNode>()
+        var currentRound = 0
+        fun currentTrace(includePending: Boolean = false): List<ConversationTraceNode> {
+            val parts = current.parts.ifEmpty { buildList {
+                if (current.reasoning.isNotEmpty()) add(OutputPart(TraceKind.THINKING, current.reasoning))
+                if (current.text.isNotEmpty()) add(OutputPart(TraceKind.TEXT, current.text))
+            } }
+            if (includePending && parts.isEmpty() && phase == ConversationPhase.THINKING)
+                return listOf(ConversationTraceNode("$messageId:r$currentRound:p0", TraceKind.THINKING))
+            return parts.mapIndexed { index, part -> ConversationTraceNode("$messageId:r$currentRound:p$index", part.kind, part.text) }
+        }
         fun publish() {
-            onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning), phase, statuses.values.toList()))
+            onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning,
+                trace = committedTrace.toList() + currentTrace(includePending = true)), phase, statuses.values.toList()))
         }
         val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings) { status ->
             synchronized(progressLock) {
@@ -50,21 +63,37 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         // 整轮使用同一消息 ID，增量不会被列表当成新消息反复插入。
         for (round in 0..6) {
             val finish = round == 6 || calls >= 12
-            synchronized(progressLock) { current = AiProgress(""); phase = ConversationPhase.WAITING_MODEL; publish() }
+            synchronized(progressLock) { currentRound = round; current = AiProgress(""); phase = ConversationPhase.WAITING_MODEL; publish() }
             val result = connection.complete(AiRequest(prefix + messages, settings,
                 tools = tools.definitions, exchanges = exchanges.toList(), finishWithoutTools = finish,
                 onProgress = { progress -> synchronized(progressLock) {
                     current = progress
-                    phase = if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.THINKING
+                    phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.connected && progress.text.isEmpty()))
+                        ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
                     publish()
                 } }))
+            synchronized(progressLock) {
+                // 非流式或未公开推理的响应仍记录实际提供的内容；不伪造内部思考。
+                if (current.text != result.text || current.reasoning != result.reasoning.orEmpty())
+                    current = AiProgress(result.text, result.reasoning.orEmpty())
+            }
             if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text,
                 provider = result.provider, model = result.model, webEvidence = evidence.toList(),
                 toolExchanges = exchanges.map { it.copy(continuation = null) }, reasoningText = result.reasoning,
-                toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model)
+                toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model,
+                trace = synchronized(progressLock) { committedTrace.toList() + currentTrace().map {
+                    if (it.kind == TraceKind.TEXT) it.copy(finalAnswer = true) else it
+                } }, durationMs = (System.nanoTime() - startedAt) / 1_000_000)
             if (tools.definitions.isEmpty() || finish) throw AiException(ChatFailure.RESPONSE)
+            synchronized(progressLock) { committedTrace.addAll(currentTrace()); current = AiProgress("") }
             val results = result.toolCalls.map { call ->
                 if (!seenCalls.add(call.id)) throw AiException(ChatFailure.RESPONSE)
+                synchronized(progressLock) {
+                    committedTrace.add(ConversationTraceNode("$messageId:tool:${call.id}", TraceKind.TOOL,
+                        tools.invocationDetails(call), call.id))
+                    phase = ConversationPhase.USING_TOOL
+                    publish()
+                }
                 val item = if (calls >= 12) tools.error("TURN_TOOL_LIMIT") else {
                     calls++
                     tools.execute(call)

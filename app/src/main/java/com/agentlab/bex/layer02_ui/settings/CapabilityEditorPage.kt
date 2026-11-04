@@ -79,28 +79,3 @@ internal fun CapabilityEditorPage(draft: CapabilityConfig, snapshot: ChatSnapsho
         }
     }
 }
-
-/** 网页服务独立配置；当前只有 DeepSeek 适配，保留厂商选择入口便于后续扩展。 */
-@Composable
-internal fun WebSearchSettingsPage(draft: WebSearchConfig, snapshot: ChatSnapshot, runtime: ExecutionRuntime,
-    scroll: LazyListState, active: Boolean, editorSession: String, onChange: (WebSearchConfig) -> Unit, onBack: () -> Unit) {
-    var timeoutText by remember(editorSession) { mutableStateOf(draft.timeoutMs.toString()) }
-    val editable = active && !snapshot.savingSettings
-    SettingsListFrame(stringResource(R.string.capability_web_settings), onBack, scroll, active = active, footer = {
-        BexButton({ runtime.saveWebSearch(draft, runtime.state.value.settings.webSearchAndReadEnabled) { onBack() } },
-            Modifier.fillMaxWidth().padding(BexStyle.lg), enabled = editable && draft.timeoutMs in 100..300_000L &&
-                (!snapshot.settings.webSearchAndReadEnabled || draft.apiKey.isNotBlank()), filled = true) {
-            BexText(stringResource(R.string.save), color = BexTheme.colors.onAccent)
-        }
-    }) {
-        item { BexDropdown("DeepSeek", draft.providerId, listOf(BexChoice("deepseek", "DeepSeek")),
-            { onChange(draft.copy(providerId = it)) }, active = active, enabled = editable, title = stringResource(R.string.provider_presets)) }
-        item { BexField(draft.apiKey, { onChange(draft.copy(apiKey = it)) }, stringResource(R.string.api_key), secret = true, enabled = editable,
-            helper = stringResource(R.string.capability_web_help)) }
-        item { BexField(timeoutText, { timeoutText = it; onChange(draft.copy(timeoutMs = it.toLongOrNull() ?: 0)) },
-            stringResource(R.string.capability_timeout), keyboardType = KeyboardType.Number, enabled = editable) }
-        snapshot.failure?.let { failure ->
-            item(key = "failure", contentType = "status") { BexFormHint(stringResource(failureText(failure)), color = BexTheme.colors.error) }
-        }
-    }
-}

@@ -42,7 +42,7 @@ internal fun ChatInput(
     val thinkingExpanded = menuState.isRequested(THINKING)
     val modelsExpanded = menuState.isRequestedGroup(MODELS)
     val selectedConnection = settings.profiles.firstOrNull { it.id == settings.selectedProfileId }
-    val webEnabled = settings.webSearchAndReadEnabled && settings.capabilityEnabled(CapabilityType.FUNCTION_CALL) && settings.webSearch.apiKey.isNotBlank()
+    val webEnabled = settings.webSearchAndReadEnabled && settings.capabilityEnabled(CapabilityType.FUNCTION_CALL) && settings.webSearch.selected?.tested == true
     val webState = stringResource(if (webEnabled) R.string.web_search_enabled else R.string.web_search_disabled)
     var webNotice by remember { mutableStateOf<Int?>(null) }
     BexComposer(
@@ -64,7 +64,7 @@ internal fun ChatInput(
                 when {
                     webEnabled -> onWebSearch(false)
                     !settings.capabilityEnabled(CapabilityType.FUNCTION_CALL) -> webNotice = R.string.web_search_type_required
-                    settings.webSearch.apiKey.isBlank() -> webNotice = R.string.web_search_setup_required
+                    settings.webSearch.selected?.tested != true -> webNotice = R.string.web_search_setup_required
                     else -> onWebSearch(true)
                 }
             }, description = stringResource(R.string.web_search), enabled = interactive && selectionEnabled,

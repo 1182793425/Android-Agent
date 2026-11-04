@@ -11,13 +11,27 @@ import org.json.JSONObject
 
 /** 配置定义在工具层转换为真实能力对象；Loop 只接收统一接口。 */
 object CapabilityCatalog {
-    fun create(settings: AiSettings): List<AgentTool> = listOf(WebSearch(timeoutMs = settings.webSearch.timeoutMs)) + settings.capabilities.filter {
+    fun create(settings: AiSettings): List<AgentTool> = listOf(WebSearch(timeoutMs = settings.webSearch.selected?.timeoutMs ?: 60_000)) + settings.capabilities.filter {
         it.enabled && it.type != CapabilityType.FUNCTION_CALL && settings.capabilityEnabled(it.type)
     }.mapNotNull { config -> when (config.type) {
         CapabilityType.FUNCTION_CALL -> null
         CapabilityType.MCP -> McpService(config)
         CapabilityType.SKILL -> Skill(config)
     } }
+
+    /** 用户主动测试搜索来源，不记录到聊天证据，也不依赖能力启停。 */
+    suspend fun inspectWebSource(source: WebSearchSource, settings: AiSettings) {
+        require(source.timeoutMs in 100..60_000 && source.name.isNotBlank() && source.name.length <= 128)
+        val provider = com.agentlab.bex.layer04_agent_tools.capabilities.websearch.src.DeepSeekWebSearchProvider()
+        require(provider.supports(source.profile()))
+        val context = ToolContext(settings)
+        try {
+            val evidence = withTimeout(source.timeoutMs) { provider.search(source.profile(), "DeepSeek", 1, context) }
+            require(evidence.sources.isNotEmpty())
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { check(context.releaseResources()) }
+        }
+    }
 
     fun valid(config: CapabilityConfig): Boolean = runCatching {
         require(config.id.matches(Regex("[a-zA-Z0-9-]{1,64}")))

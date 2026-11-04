@@ -1,49 +1,100 @@
 package com.agentlab.bex.layer02_ui.chat
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
 import com.agentlab.bex.R
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 
-/** 工具节点使用公共状态；已完成节点不启动计时器或无限动画。 */
+/** 过程入口直接绘制在页面背景；动画只在绘制阶段读取进度，不驱动整条时间线重组。 */
 @Composable
-internal fun ToolActivity(statuses: List<ToolExecutionStatus>, live: Boolean, interactive: Boolean) {
-    if (statuses.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-        if (!live) BexToolButton({ expanded = !expanded }, stringResource(R.string.tool_activity), compact = true, enabled = interactive) {
-            BexText(stringResource(R.string.tool_activity_count, statuses.size), style = BexTheme.caption)
+internal fun ProcessHeader(label: String, running: Boolean, expanded: Boolean, interactive: Boolean,
+    onClick: () -> Unit, arrow: Boolean = true) {
+    val motion = BexMotion.control
+    val interactions = remember { MutableInteractionSource() }
+    val stateLabel = stringResource(if (expanded) R.string.control_expanded else R.string.control_collapsed)
+    // 过程文字行按内容和箭头高度排版，不叠加工具栏按钮的最小触控高度。
+    Row(Modifier.fillMaxWidth()
+        .semantics { if (arrow) stateDescription = stateLabel }
+        .then(if (arrow) Modifier.clickable(interactions, indication = null, enabled = interactive,
+            role = Role.Button, onClick = onClick) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedContent(label, transitionSpec = {
+            (fadeIn(motion.spec(true)) + slideInVertically(motion.spec(true)) { it / 3 }) togetherWith
+                (fadeOut(motion.spec(false)) + slideOutVertically(motion.spec(false)) { -it / 3 })
+        }, label = "process label") { text -> ProcessText(text, running && interactive) }
+        if (arrow) {
             Spacer(Modifier.width(BexStyle.xs))
-            BexAnimatedMenuIcon(BexMenuIconKind.CHEVRON, expanded)
+            BexAnimatedMenuIcon(BexMenuIconKind.FORWARD, expanded, tint = BexTheme.colors.muted)
         }
-        if (live || expanded || statuses.any { it.phase in setOf(ToolExecutionPhase.FAILED, ToolExecutionPhase.TIMED_OUT, ToolExecutionPhase.CANCELLED) })
-            statuses.forEach { status -> key(status.callId) { ToolActivityRow(status) } }
     }
 }
 
 @Composable
-private fun ToolActivityRow(status: ToolExecutionStatus) {
-    val name = when (status.display.kind) {
+private fun ProcessText(text: String, running: Boolean) {
+    val base = BexTheme.colors.muted
+    val highlight = BexTheme.colors.text
+    val modifier = if (running) {
+        val phase = rememberInfiniteTransition(label = "process shimmer").animateFloat(-1f, 2f,
+            animationSpec = BexMotion.loading, label = "process shimmer position")
+        Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+            drawContent()
+            val start = (phase.value - 0.5f) * size.width
+            drawRect(Brush.linearGradient(listOf(Color.Transparent, highlight, Color.Transparent),
+                start = Offset(start, 0f), end = Offset(start + size.width, 0f)), blendMode = BlendMode.SrcAtop)
+        }
+    } else Modifier
+    BexText(text, modifier, style = BexTheme.caption, color = base)
+}
+
+@Composable
+internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, interactive: Boolean, live: Boolean, onClick: () -> Unit) {
+    val name = if (status == null) stringResource(R.string.process_tool) else when (status.display.kind) {
         ToolDisplayKind.WEB_SEARCH -> stringResource(R.string.web_search)
         ToolDisplayKind.WEB_READ -> stringResource(R.string.tool_web_read)
         ToolDisplayKind.ANDROID_SHELL -> stringResource(R.string.capability_commandline)
         ToolDisplayKind.CREATE_SKILL -> stringResource(R.string.capability_create_skill)
         ToolDisplayKind.DELETE_SKILL -> stringResource(R.string.capability_delete_skill)
-        else -> status.display.name
+        else -> status.display.name.ifBlank { status.operation }
     }
-    val label = stringResource(when (status.phase) {
-        ToolExecutionPhase.STARTING -> R.string.tool_starting
-        ToolExecutionPhase.RELEASING -> R.string.tool_releasing
+    val outcome = if (status == null && !live) stringResource(R.string.process_unknown) else stringResource(when (status?.phase) {
         ToolExecutionPhase.SUCCEEDED -> R.string.tool_succeeded
         ToolExecutionPhase.FAILED -> R.string.tool_failed
         ToolExecutionPhase.TIMED_OUT -> R.string.tool_timeout
         ToolExecutionPhase.CANCELLED -> R.string.tool_cancelled
         ToolExecutionPhase.CACHED -> R.string.tool_cached
-        ToolExecutionPhase.RUNNING -> when (status.progress.step) {
+        else -> R.string.process_running
+    })
+    ProcessHeader(stringResource(R.string.process_tool_label, name, outcome), live && status?.active != false,
+        expanded, interactive, onClick)
+}
+
+/** 展开时展示真实耗时与工作量；没有总量时不绘制或模拟百分比。 */
+@Composable
+internal fun ToolProcessMetrics(status: ToolExecutionStatus) {
+    val category = stringResource(when (status.type) {
+        CapabilityType.FUNCTION_CALL -> R.string.capability_function
+        CapabilityType.MCP -> R.string.capability_mcp
+        CapabilityType.SKILL -> R.string.capability_skill
+    })
+    BexText(stringResource(R.string.tool_elapsed, category, status.elapsedMs / 1000),
+        style = BexTheme.caption, color = BexTheme.colors.muted)
+    if (status.active) BexText(stringResource(when (status.phase) {
+        ToolExecutionPhase.STARTING -> R.string.tool_starting
+        ToolExecutionPhase.RELEASING -> R.string.tool_releasing
+        else -> when (status.progress.step) {
             ToolProgressStep.VALIDATING -> R.string.tool_validating
             ToolProgressStep.CONNECTING -> R.string.tool_connecting
             ToolProgressStep.SEARCHING -> R.string.tool_searching
@@ -54,45 +105,10 @@ private fun ToolActivityRow(status: ToolExecutionStatus) {
             ToolProgressStep.DELETING -> R.string.tool_deleting
             ToolProgressStep.FINISHING -> R.string.tool_releasing
         }
-    })
-    val category = stringResource(when (status.type) {
-        CapabilityType.FUNCTION_CALL -> R.string.capability_function
-        CapabilityType.MCP -> R.string.capability_mcp
-        CapabilityType.SKILL -> R.string.capability_skill
-    })
-    val failed = status.phase in setOf(ToolExecutionPhase.FAILED, ToolExecutionPhase.TIMED_OUT)
-    val color = if (failed) BexTheme.colors.error else BexTheme.colors.muted
+    }), style = BexTheme.caption, color = BexTheme.colors.muted)
     val fraction = status.progress.fraction.takeIf { status.active }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-            BexText(name, Modifier.weight(1f), style = BexTheme.caption)
-            BexText(label, style = BexTheme.caption, color = color)
-        }
-        BexText(stringResource(R.string.tool_elapsed, category, status.elapsedMs / 1000), style = BexTheme.caption, color = color)
-        if (status.active && fraction == null && status.progress.completed != null && status.progress.unit != ToolProgressUnit.UNITS)
-            BexText(stringResource(if (status.progress.unit == ToolProgressUnit.BYTES) R.string.tool_bytes else R.string.tool_characters,
-                status.progress.completed), style = BexTheme.caption, color = color)
-        if (fraction != null) {
-            BexPanel(Modifier.fillMaxWidth().height(BexStyle.xs), color = BexTheme.colors.selected) {
-                BexPanel(Modifier.fillMaxWidth(fraction).fillMaxHeight(), color = BexTheme.colors.accent) {}
-            }
-            BexText(stringResource(R.string.tool_percent, (fraction * 100).toInt()), style = BexTheme.caption, color = color)
-        }
-    }
-}
-
-@Composable
-internal fun ConversationActivity(phase: ConversationPhase) {
-    val label = when (phase) {
-        ConversationPhase.PREPARING -> R.string.conversation_preparing
-        ConversationPhase.WAITING_MODEL -> R.string.conversation_waiting
-        ConversationPhase.THINKING -> R.string.conversation_thinking
-        ConversationPhase.RESPONDING -> R.string.conversation_responding
-        ConversationPhase.USING_TOOL -> R.string.conversation_using_tool
-        ConversationPhase.COMPLETED -> R.string.conversation_completed
-        ConversationPhase.FAILED -> R.string.conversation_failed
-        ConversationPhase.CANCELLED -> R.string.conversation_cancelled
-    }
-    BexText(stringResource(label), style = BexTheme.caption, color = BexTheme.colors.muted)
+    if (fraction != null) BexText(stringResource(R.string.tool_percent, (fraction * 100).toInt()), style = BexTheme.caption)
+    else if (status.active && status.progress.completed != null && status.progress.unit != ToolProgressUnit.UNITS)
+        BexText(stringResource(if (status.progress.unit == ToolProgressUnit.BYTES) R.string.tool_bytes else R.string.tool_characters,
+            status.progress.completed), style = BexTheme.caption, color = BexTheme.colors.muted)
 }

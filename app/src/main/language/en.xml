@@ -134,7 +134,7 @@
     <string name="saved_locally">Saved on this device</string>
     <string name="add_model_profile">Add connection</string>
     <string name="edit_model_profile">Edit connection</string>
-    <string name="no_model_profiles">No connections yet. Add one above.</string>
+    <string name="no_model_profiles">No model connections added</string>
     <string name="use_model_profile">Save and use model</string>
     <string name="delete_profile_title">Delete connection?</string>
     <string name="delete_profile_body">This removes the local connection and keeps your chats.</string>
@@ -231,7 +231,7 @@
     <string name="capability_headers">Headers JSON (string values; encrypted at rest)</string>
     <string name="capability_sync_mcp">Connect and sync tools</string>
     <string name="capability_sync_success">Tool catalog synced. Save to apply.</string>
-    <string name="capability_web_help">Uses DeepSeek search and page-reading APIs. The key is saved independently of the chat model. Enabled conversations may use these APIs and incur provider charges. Save a key, then enable Web search in the chat input.</string>
+    <string name="capability_web_help">DeepSeek search and fetch use independent sources. Add a source and pass a search test, then enable web search in the chat composer. Calls and tests may incur provider charges.</string>
     <string name="error_tools_unavailable">This connection does not support tool calls. Select a compatible connection or disable capabilities.</string>
     <string name="error_capability_configuration">Invalid capability configuration. Check unique operation names, HTTPS URL, JSON, timeout and the MCP catalog.</string>
     <string name="conversation_protocol">Conversation protocol</string>
@@ -266,4 +266,29 @@
     <string name="skill_empty">No skills yet. Add one below or create one in a conversation.</string>
     <string name="skill_management_help">Manage manually added and conversation-created skills here. Individual switches apply to the next conversation turn.</string>
     <string name="skill_category_disabled">The Skills category is off. You can still manage skills; enabled skills become available when the category is turned on.</string>
+    <string name="default_model">Default model for new chats</string>
+    <string name="search_model_management">Search model management</string>
+    <string name="add_search_model">Add search model</string>
+    <string name="edit_search_model">Edit search model</string>
+    <string name="no_search_models">No search models added</string>
+    <string name="selected_search_model">Current search model</string>
+    <string name="custom_deepseek">Custom DeepSeek source</string>
+    <string name="test_search">Test search</string>
+    <string name="search_testing">Testing search…</string>
+    <string name="search_test_success">Search test passed</string>
+    <string name="search_base_url">Service URL</string>
+    <string name="search_address_help">Enter an HTTPS root URL supporting DeepSeek search and fetch. Paths: /v1/tools/search and /v1/tools/fetch.</string>
+    <string name="search_timeout_help">100–60000 milliseconds. Changes require another test.</string>
+    <string name="search_model_help">Only DeepSeek search and fetch are supported, from the official service or compatible sources. These are independent search services, without chat model IDs. New or changed sources require a successful live search test before saving. Testing may incur provider charges.</string>
+    <string name="model_management_help">Choose the default model for new chats. Existing chats keep their own model and thinking effort. Select a connection to edit it, or add one below.</string>
+    <string name="process_connecting">Connecting...</string>
+    <string name="process_thinking">Thinking</string>
+    <string name="process_thought">Thought</string>
+    <string name="process_history">Thinking and actions</string>
+    <string name="process_duration">Took %1$dm %2$ds</string>
+    <string name="process_tool">Tool</string>
+    <string name="process_running">running</string>
+    <string name="process_tool_label">%1$s: %2$s</string>
+    <string name="process_details_unavailable">The model has not provided visible thinking, or this record has no saved action details.</string>
+    <string name="process_unknown">status unknown</string>
 </resources>

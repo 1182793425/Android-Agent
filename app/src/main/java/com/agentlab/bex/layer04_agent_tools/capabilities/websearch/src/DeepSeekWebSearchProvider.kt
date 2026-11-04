@@ -15,14 +15,14 @@ import java.net.URL
 class DeepSeekWebSearchProvider : WebSearchProvider {
     override fun supports(profile: ModelProfile): Boolean = runCatching {
         val uri = URI(profile.baseUrl)
-        uri.scheme == "https" && uri.host.equals("api.deepseek.com", ignoreCase = true) && uri.port in listOf(-1, 443) &&
-            uri.path.trimEnd('/') in listOf("", "/v1") && uri.userInfo == null && uri.query == null && uri.fragment == null &&
+        uri.scheme == "https" && !uri.host.isNullOrBlank() &&
+            uri.userInfo == null && uri.query == null && uri.fragment == null &&
             profile.apiKey.isNotBlank() && profile.apiKey.none { it.isISOControl() }
     }.getOrDefault(false)
 
     private suspend fun post(profile: ModelProfile, path: String, body: JSONObject, context: ToolContext): JSONObject = context.blockingIo {
         if (!supports(profile)) throw AiException(ChatFailure.WEB_UNAVAILABLE)
-        val connection = URL("https://api.deepseek.com/v1/tools/$path").openConnection() as HttpURLConnection
+        val connection = URL(profile.baseUrl.trimEnd('/').removeSuffix("/v1") + "/v1/tools/$path").openConnection() as HttpURLConnection
         val resource = context.registerResource { connection.disconnect() }
         try {
             connection.instanceFollowRedirects = false
@@ -92,4 +92,4 @@ class DeepSeekWebSearchProvider : WebSearchProvider {
             listOf(WebReference(title, url)))
     }
 }
-
+

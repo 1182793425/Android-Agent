@@ -19,7 +19,7 @@ class WebSearch(
     override fun timeoutMillis(call: ToolCall): Long = timeoutMs
 
     override fun discover(settings: AiSettings): List<ToolDefinition> =
-        if (settings.webSearchAndReadEnabled && settings.capabilityEnabled(CapabilityType.FUNCTION_CALL)) functions(settings).definitions else emptyList()
+        if (settings.webSearchAndReadEnabled && settings.webSearch.selected?.tested == true && settings.capabilityEnabled(CapabilityType.FUNCTION_CALL)) functions(settings).definitions else emptyList()
 
     override fun cacheWithinTurn(operation: String): Boolean = operation in setOf("web_search", "web_fetch")
 
@@ -35,8 +35,9 @@ class WebSearch(
 
     /** 厂商配置选择在能力内部完成，Agent Loop 只依赖统一接口。 */
     private fun functions(settings: AiSettings): WebSearchFunctions {
-        val profile = ModelProfile(providerId = settings.webSearch.providerId, baseUrl = "https://api.deepseek.com",
-            apiKey = settings.webSearch.apiKey)
+        val source = settings.webSearch.selected ?: throw AiException(ChatFailure.WEB_UNAVAILABLE)
+        if (!source.tested) throw AiException(ChatFailure.WEB_UNAVAILABLE)
+        val profile = source.profile()
         val provider = searchProviders.firstOrNull { it.supports(profile) }
             ?: throw AiException(ChatFailure.WEB_UNAVAILABLE)
         return WebSearchFunctions(provider, profile)

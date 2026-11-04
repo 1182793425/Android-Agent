@@ -2,6 +2,7 @@ package com.agentlab.bex.layer03_agent.connections.streaming
 
 import com.agentlab.bex.layer03_agent.protocol.*
 import com.agentlab.bex.layer06_common.model.ChatFailure
+import com.agentlab.bex.layer06_common.model.TraceKind
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,8 +27,8 @@ internal class ChatCompletionStream(private var model: String, private val progr
         val delta = choice.optJSONObject("delta")
         val beforeText = text.length
         val beforeReasoning = reasoning.length
-        delta?.optString("content")?.takeUnless { it == "null" }?.let(text::append)
-        delta?.optString("reasoning_content")?.takeUnless { it == "null" }?.let(reasoning::append)
+        delta?.optString("content")?.takeUnless { it == "null" }?.let { text.append(it); publisher.append(TraceKind.TEXT, it) }
+        delta?.optString("reasoning_content")?.takeUnless { it == "null" }?.let { reasoning.append(it); publisher.append(TraceKind.THINKING, it) }
         delta?.optJSONArray("tool_calls")?.let { fragments ->
             for (index in 0 until fragments.length()) {
                 val part = fragments.getJSONObject(index)
@@ -53,6 +54,7 @@ internal class ChatCompletionStream(private var model: String, private val progr
 
     override fun finish(): JSONObject {
         if (!done || stop.isEmpty()) throw AiException(ChatFailure.RESPONSE)
+        publisher.publish({ text.toString() }, { reasoning.toString() }, force = true)
         return JSONObject().put("model", model).put("choices", JSONArray().put(JSONObject().put("finish_reason", stop)
             .put("message", JSONObject().put("content", text.toString()).put("reasoning_content", reasoning.toString())
                 .put("tool_calls", JSONArray(calls.values.toList())))))

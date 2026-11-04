@@ -134,7 +134,7 @@
     <string name="saved_locally">已保存到本机</string>
     <string name="add_model_profile">添加连接</string>
     <string name="edit_model_profile">编辑连接</string>
-    <string name="no_model_profiles">还没有连接配置，点击上方添加。</string>
+    <string name="no_model_profiles">尚未添加模型连接</string>
     <string name="use_model_profile">保存并使用此模型</string>
     <string name="delete_profile_title">删除连接？</string>
     <string name="delete_profile_body">只删除此连接的本地配置，不会删除聊天记录。</string>
@@ -231,7 +231,7 @@
     <string name="capability_headers">请求头 JSON（字符串键值，可填写认证信息，加密保存）</string>
     <string name="capability_sync_mcp">连接并同步工具目录</string>
     <string name="capability_sync_success">工具目录同步成功，请保存配置。</string>
-    <string name="capability_web_help">当前支持 DeepSeek 独立搜索与正文读取接口。密钥独立保存，与聊天模型无关；启用后允许对话按需使用，可能产生厂商费用。填写密钥并保存后，在聊天输入区点击“网页搜索”开启。</string>
+    <string name="capability_web_help">当前支持 DeepSeek 独立搜索与正文读取接口。搜索来源独立保存，与聊天模型无关；先添加来源并通过搜索测试，再在聊天输入区开启网页搜索。调用和测试可能产生服务商费用。</string>
     <string name="error_tools_unavailable">当前模型连接不支持工具调用，请切换支持 Function Call 的连接，或关闭能力。</string>
     <string name="error_capability_configuration">能力配置无效，请检查调用名称是否重复、HTTPS 地址、JSON 格式、超时时间及 MCP 工具目录。</string>
     <string name="conversation_protocol">对话协议</string>
@@ -266,4 +266,29 @@
     <string name="skill_empty">还没有技能，可在下方添加，或通过对话创建。</string>
     <string name="skill_management_help">手动添加和对话创建的技能统一在此管理。单项启停从下一轮对话生效。</string>
     <string name="skill_category_disabled">技能总开关已关闭。可继续管理这些技能，开启总开关后，已启用的技能才会提供给对话。</string>
+    <string name="default_model">新对话默认模型</string>
+    <string name="search_model_management">搜索模型管理</string>
+    <string name="add_search_model">添加搜索模型</string>
+    <string name="edit_search_model">编辑搜索模型</string>
+    <string name="no_search_models">尚未添加搜索模型</string>
+    <string name="selected_search_model">当前搜索模型</string>
+    <string name="custom_deepseek">自定义 DeepSeek 来源</string>
+    <string name="test_search">测试搜索</string>
+    <string name="search_testing">正在测试搜索…</string>
+    <string name="search_test_success">搜索测试通过</string>
+    <string name="search_base_url">服务地址</string>
+    <string name="search_address_help">填写支持 DeepSeek 独立搜索与读取接口的 HTTPS 根地址；调用路径为 /v1/tools/search 和 /v1/tools/fetch。</string>
+    <string name="search_timeout_help">100–60000 毫秒，修改后需重新测试。</string>
+    <string name="search_model_help">目前仅支持 DeepSeek 搜索与读取协议，可添加官方或兼容来源。这里管理独立搜索服务，不使用聊天生成模型 ID；添加或修改来源后，必须通过真实搜索测试才能保存。测试可能产生服务商费用。</string>
+    <string name="model_management_help">选择新对话默认模型，已有对话继续使用各自的模型与思考强度。点击连接可编辑配置，底部可添加连接。</string>
+    <string name="process_connecting">正在连接...</string>
+    <string name="process_thinking">思考中</string>
+    <string name="process_thought">思考</string>
+    <string name="process_history">思考与操作</string>
+    <string name="process_duration">用时 %1$d分钟%2$d秒</string>
+    <string name="process_tool">工具</string>
+    <string name="process_running">运行中</string>
+    <string name="process_tool_label">%1$s%2$s</string>
+    <string name="process_details_unavailable">模型未提供可显示的思考内容，或此记录未保存操作详情。</string>
+    <string name="process_unknown">状态未知</string>
 </resources>

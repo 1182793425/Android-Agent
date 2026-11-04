@@ -13,11 +13,20 @@ internal object CapabilitySettingsJson {
         val legacyKey = settings.profiles.firstOrNull {
             runCatching { URI(it.baseUrl).host.equals("api.deepseek.com", true) }.getOrDefault(false)
         }?.apiKey.orEmpty()
+        val sourceArray = web?.optJSONArray("sources")
+        val sources = if (sourceArray != null) (0 until sourceArray.length()).map { index ->
+            val item = sourceArray.getJSONObject(index)
+            WebSearchSource(item.getString("id"), item.getString("name"), item.getString("baseUrl"),
+                item.getString("apiKey"), item.optLong("timeoutMs", 60_000), item.optBoolean("tested"))
+        } else (web?.optString("apiKey") ?: legacyKey).takeIf { it.isNotBlank() }?.let {
+            listOf(WebSearchSource(id = "legacy-deepseek", apiKey = it))
+        }.orEmpty()
         val types = json.optJSONArray("enabledCapabilityTypes")
         val configs = json.optJSONArray("capabilities") ?: JSONArray()
         return settings.copy(
             webSearch = WebSearchConfig(web?.optString("providerId", "deepseek") ?: "deepseek",
-                web?.optString("apiKey") ?: legacyKey, web?.optLong("timeoutMs", 60_000) ?: 60_000),
+                web?.optString("apiKey") ?: legacyKey, web?.optLong("timeoutMs", 60_000) ?: 60_000,
+                sources, web?.optString("selectedId")?.takeIf { id -> sources.any { it.id == id } } ?: sources.firstOrNull()?.id),
             commandLineEnabled = json.optBoolean("commandLineEnabled", true),
             skillCreationEnabled = json.optBoolean("skillCreationEnabled", true),
             skillDeletionEnabled = json.optBoolean("skillDeletionEnabled", true),
@@ -42,7 +51,12 @@ internal object CapabilitySettingsJson {
 
     fun write(json: JSONObject, settings: AiSettings): JSONObject = json
         .put("webSearch", JSONObject().put("providerId", settings.webSearch.providerId)
-            .put("apiKey", settings.webSearch.apiKey).put("timeoutMs", settings.webSearch.timeoutMs))
+             .put("apiKey", "").put("timeoutMs", settings.webSearch.timeoutMs)
+            .put("selectedId", settings.webSearch.selectedId ?: "")
+            .put("sources", JSONArray().apply { settings.webSearch.sources.forEach { source ->
+                put(JSONObject().put("id", source.id).put("name", source.name).put("baseUrl", source.baseUrl)
+                    .put("apiKey", source.apiKey).put("timeoutMs", source.timeoutMs).put("tested", source.tested))
+            } }))
         .put("commandLineEnabled", settings.commandLineEnabled)
         .put("skillCreationEnabled", settings.skillCreationEnabled)
         .put("skillDeletionEnabled", settings.skillDeletionEnabled)

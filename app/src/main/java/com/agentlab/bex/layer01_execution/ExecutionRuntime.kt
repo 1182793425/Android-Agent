@@ -39,14 +39,19 @@ class ExecutionRuntime(
         mutable.value = mutable.value.copy(failure = null)
         scope.launch {
             try {
-                val conversations = withContext(Dispatchers.IO) { chats.load() }.ifEmpty { listOf(Conversation()) }
+                val loadedConversations = withContext(Dispatchers.IO) { chats.load() }.ifEmpty { listOf(Conversation()) }
                 val settings = withContext(Dispatchers.IO) { runCatching { settingsStore.load() } }
+                val loadedSettings = settings.getOrDefault(AiSettings(themeMode = mutable.value.settings.themeMode))
+                val conversations = loadedConversations.map { chat ->
+                    if (chat.selection == null && settings.isSuccess) chat.copy(selection = loadedSettings.conversationSelection()) else chat
+                }
+                if (settings.isSuccess && conversations != loadedConversations) persist(conversations)
                 mutable.value = ChatSnapshot(
                     ready = true,
                     protocols = agent.protocols,
                     conversations = conversations,
                     activeId = conversations.first().id,
-                    settings = settings.getOrDefault(AiSettings(themeMode = mutable.value.settings.themeMode)),
+                    settings = loadedSettings,
                     failure = if (settings.isFailure) ChatFailure.STORAGE else null,
                 )
             } catch (e: Exception) { mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE) }
@@ -70,13 +75,13 @@ class ExecutionRuntime(
             mutable.value = current.copy(activeId = empty.id)
             return
         }
-        val chat = Conversation()
+        val chat = Conversation(selection = current.settings.conversationSelection())
         mutable.value = current.copy(conversations = listOf(chat) + current.conversations, activeId = chat.id)
         saveHistory()
     }
     fun delete(id: String) {
         if (!mutable.value.ready || mutable.value.busyId == id) return
-        val remaining = mutable.value.conversations.filterNot { it.id == id }.ifEmpty { listOf(Conversation()) }
+        val remaining = mutable.value.conversations.filterNot { it.id == id }.ifEmpty { listOf(Conversation(selection = mutable.value.settings.conversationSelection())) }
         mutable.value = mutable.value.copy(conversations = remaining,
             activeId = if (mutable.value.activeId == id) remaining.first().id else mutable.value.activeId)
         saveHistory()
@@ -125,17 +130,59 @@ class ExecutionRuntime(
     }
     fun setWebSearchAndRead(enabled: Boolean) {
         updateCapabilitySetting(CapabilitySettingKey.WEB_SEARCH) { latest ->
-            require(!enabled || latest.webSearch.apiKey.isNotBlank())
+            require(!enabled || latest.webSearch.selected?.tested == true)
             latest.copy(webSearchAndReadEnabled = enabled)
         }
     }
-    fun saveWebSearch(config: WebSearchConfig, enabled: Boolean, onSaved: () -> Unit = {}) {
-        val normalized = config.copy(apiKey = config.apiKey.trim())
-        if (normalized.providerId != "deepseek" || normalized.timeoutMs !in 100..300_000L ||
-            (enabled && (normalized.apiKey.isBlank() || normalized.apiKey.any { it.isISOControl() }))) {
+    private var webInspectionJob: Job? = null
+    private var verifiedWebSource: WebSearchSource? = null
+    fun cancelWebInspection() {
+        webInspectionJob?.cancel()
+        verifiedWebSource = null
+        mutable.value = mutable.value.copy(webInspection = WebSearchInspection())
+    }
+    fun inspectWebSource(source: WebSearchSource, token: String) {
+        cancelWebInspection()
+        mutable.value = mutable.value.copy(webInspection = WebSearchInspection(token, busy = true))
+        webInspectionJob = scope.launch {
+            try {
+                CapabilityCatalog.inspectWebSource(source, mutable.value.settings)
+                if (mutable.value.webInspection.token == token) {
+                    verifiedWebSource = source.copy(tested = true)
+                    mutable.value = mutable.value.copy(webInspection = WebSearchInspection(token, success = true))
+                }
+            } catch (e: TimeoutCancellationException) {
+                if (mutable.value.webInspection.token == token) mutable.value = mutable.value.copy(
+                    webInspection = WebSearchInspection(token, failure = ChatFailure.NETWORK))
+            } catch (e: CancellationException) { throw e
+            } catch (e: Exception) {
+                if (mutable.value.webInspection.token == token) mutable.value = mutable.value.copy(
+                    webInspection = WebSearchInspection(token, failure = (e as? AiException)?.failure ?: ChatFailure.CAPABILITY_CONFIGURATION))
+            }
+        }
+    }
+    fun saveWebSource(source: WebSearchSource, onSaved: () -> Unit) {
+        val normalized = source.copy(name = source.name.trim(), baseUrl = source.baseUrl.trim().trimEnd('/'), apiKey = source.apiKey.trim(), tested = true)
+        val web = mutable.value.settings.webSearch
+        val existing = web.sources.firstOrNull { it.id == source.id }
+        val sameConnection = existing?.tested == true && existing.copy(name = normalized.name) == normalized
+        if (normalized.name.isBlank() || normalized.name.length > 128 ||
+            (!sameConnection && verifiedWebSource?.copy(name = normalized.name) != normalized)) {
             mutable.value = mutable.value.copy(failure = ChatFailure.CAPABILITY_CONFIGURATION); return
         }
-        saveSettings(mutable.value.settings.copy(webSearch = normalized, webSearchAndReadEnabled = enabled), onSaved)
+        val sources = if (existing == null) web.sources + normalized else web.sources.map { if (it.id == normalized.id) normalized else it }
+        saveSettings(mutable.value.settings.copy(webSearch = web.copy(sources = sources, selectedId = web.selectedId?.takeIf { id -> sources.any { it.id == id && it.tested } } ?: normalized.id)), onSaved)
+    }
+    fun selectWebSource(id: String) {
+        val web = mutable.value.settings.webSearch
+        if (web.selectedId == id || web.sources.none { it.id == id && it.tested }) return
+        saveSettings(mutable.value.settings.copy(webSearch = web.copy(selectedId = id))) {}
+    }
+    fun deleteWebSource(id: String, onSaved: () -> Unit) {
+        val web = mutable.value.settings.webSearch
+        val remaining = web.sources.filterNot { it.id == id }
+        saveSettings(mutable.value.settings.copy(webSearch = web.copy(sources = remaining,
+            selectedId = if (web.selectedId == id) remaining.firstOrNull { it.tested }?.id else web.selectedId)), onSaved)
     }
     fun setCapabilityType(type: CapabilityType, enabled: Boolean) {
         updateCapabilitySetting(CapabilitySettingKey.type(type)) { latest ->
@@ -317,17 +364,26 @@ class ExecutionRuntime(
     fun selectThemeMode(mode: UiThemeMode) {
         if (mode != mutable.value.settings.themeMode) saveSettings(mutable.value.settings.copy(themeMode = mode)) {}
     }
+    private fun saveConversationSelection(selection: ConversationSelection) {
+        val id = mutable.value.activeId ?: return
+        mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map {
+            if (it.id == id) it.copy(selection = selection) else it
+        })
+        saveHistory()
+    }
     fun selectModel(connectionId: String, modelId: String) {
-        val settings = mutable.value.settings
-        if (mutable.value.savingSettings) return
+        val settings = mutable.value.settings.forConversation(mutable.value.active)
         val connection = settings.profiles.firstOrNull { it.id == connectionId } ?: return
-        if (settings.selectedProfileId == connectionId && connection.model == modelId) return
         val model = settings.modelsForConnection(connection).firstOrNull { it.id == modelId } ?: return
-        val selected = connection.withModel(model)
-        val profiles = settings.profiles.map { if (it.id == connectionId) selected else it }
-        saveSettings(settings.selectProfile(profiles, connectionId)) {
-            if (model.checkedAt == 0L) inspectProfile(selected, InspectionAction.REASONING, java.util.UUID.randomUUID().toString())
-        }
+        val selected = settings.selectProfile(settings.profiles.map { if (it.id == connectionId) it.withModel(model) else it }, connectionId)
+        saveConversationSelection(selected.conversationSelection())
+        if (model.checkedAt == 0L) inspectProfile(connection.withModel(model), InspectionAction.REASONING, java.util.UUID.randomUUID().toString())
+    }
+    fun setDefaultModel(connectionId: String, modelId: String) {
+        val settings = mutable.value.settings
+        val connection = settings.profiles.firstOrNull { it.id == connectionId } ?: return
+        val model = settings.modelsForConnection(connection).firstOrNull { it.id == modelId } ?: return
+        saveSettings(settings.selectProfile(settings.profiles.map { if (it.id == connectionId) it.withModel(model) else it }, connectionId)) {}
     }
     fun saveAppearance(values: Map<String, Float>, onSaved: () -> Unit = {}) {
         saveSettings(mutable.value.settings.copy(appearance = values.toMap()), onSaved)
@@ -344,7 +400,15 @@ class ExecutionRuntime(
         val settings = mutable.value.settings
         val profiles = if (settings.profiles.any { it.id == profile.id }) settings.profiles.map { if (it.id == profile.id) normalized else it }
             else settings.profiles + normalized
-        saveSettings(settings.selectProfile(profiles, settings.selectedProfileId ?: normalized.id), onSaved)
+        val updated = settings.selectProfile(profiles, settings.selectedProfileId ?: normalized.id)
+        saveSettings(updated) {
+            // 首次配置连接时，尚未选择模型的空会话取得初始默认值。
+            mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { chat ->
+                if (chat.selection?.connectionId == null && chat.messages.isEmpty()) chat.copy(selection = updated.conversationSelection()) else chat
+            })
+            saveHistory()
+            onSaved()
+        }
     }
     fun deleteProfile(id: String, onDeleted: () -> Unit = {}) {
         val settings = mutable.value.settings
@@ -401,14 +465,15 @@ class ExecutionRuntime(
         }
     }
     fun selectThinking(thinking: ThinkingEffort) {
-        if (thinking !in mutable.value.settings.thinkingOptions() || thinking == mutable.value.settings.thinking) return
-        saveSettings(mutable.value.settings.copy(thinking = thinking)) {}
+        val settings = mutable.value.settings.forConversation(mutable.value.active)
+        if (thinking !in settings.thinkingOptions() || thinking == settings.thinking) return
+        saveConversationSelection(settings.conversationSelection().copy(thinking = thinking))
     }
     fun send(text: String) {
         val current = mutable.value
         val active = current.active ?: return
         if (!current.ready || current.busyId != null || text.isBlank()) return
-        if (current.settings.apiKey.isBlank()) { mutable.value = current.copy(failure = ChatFailure.CONFIGURATION); return }
+        if (current.settings.forConversation(active).apiKey.isBlank()) { mutable.value = current.copy(failure = ChatFailure.CONFIGURATION); return }
         // 失败的用户消息保留原位，必须重试该轮，不能堆叠未回答的问题。
         if (active.messages.lastOrNull()?.role == ChatRole.USER) return
         start(active.copy(messages = active.messages + ChatMessage(role = ChatRole.USER, text = text.trim())))
@@ -418,7 +483,8 @@ class ExecutionRuntime(
         if (mutable.value.busyId == null && active.messages.lastOrNull()?.role == ChatRole.USER) start(active)
     }
     private fun start(chat: Conversation) {
-        val settings = mutable.value.settings
+        val startedAt = System.nanoTime()
+        val settings = mutable.value.settings.forConversation(chat)
         val messageId = java.util.UUID.randomUUID().toString()
         mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId))
         mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) chat else it },
@@ -431,18 +497,20 @@ class ExecutionRuntime(
                 for (update in progress) {
                     if (mutable.value.busyId == chat.id) mutableLive.value = ChatLiveSnapshot(
                         ConversationExecutionStatus(chat.id, messageId, update.phase, update.tools), update.message)
-                    delay(40)
+                    delay(16)
                 }
             }
             try {
                 try { persist(mutable.value.conversations) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
                 val reply = agent.reply(chat.messages, settings, messageId) { latest.set(it); progress.trySend(it) }
+                    .copy(durationMs = (System.nanoTime() - startedAt) / 1_000_000)
                 renderer.cancelAndJoin()
                 val updated = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + reply) else it }
                 // 完整回答已收到后，保存和状态发布一起完成，停止按钮不会打断落盘。
                 withContext(NonCancellable) {
-                    mutableLive.value = ChatLiveSnapshot()
+                    // 先发布正式消息，再移除同 ID 临时消息，避免列表短暂缺行而收缩。
                     mutable.value = mutable.value.copy(conversations = updated)
+                    mutableLive.value = ChatLiveSnapshot()
                     try { persist(updated) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
                 }
             } catch (e: CancellationException) {

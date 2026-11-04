@@ -40,6 +40,8 @@ internal object StreamingRequest {
                                 if (!continuation.isActive) { resource.close(); throw CancellationException() }
                                 resource
                             }, checkActive = ::checkActive, readTimeoutMillis = 90_000, readBody = { connection ->
+                                checkActive()
+                                progress?.invoke(AiProgress("", connected = true))
                                 SseReader.read(connection.inputStream, ::checkActive) { data ->
                                     checkActive()
                                     decoder.accept(data)

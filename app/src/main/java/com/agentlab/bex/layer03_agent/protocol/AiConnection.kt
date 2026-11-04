@@ -13,7 +13,7 @@ data class AiRequest(val messages: List<ChatMessage>, val settings: AiSettings,
     /** 当前请求的累计文本快照；回调可能运行在 IO 线程，不能直接修改 UI 状态。 */
     val onProgress: ((AiProgress) -> Unit)? = null)
 
-data class AiProgress(val text: String, val reasoning: String = "")
+data class AiProgress(val text: String, val reasoning: String = "", val parts: List<OutputPart> = emptyList(), val connected: Boolean = false)
 data class AgentProgress(val message: ChatMessage, val phase: ConversationPhase,
     val tools: List<ToolExecutionStatus> = emptyList())
 data class AiReply(val text: String, val provider: String, val model: String,

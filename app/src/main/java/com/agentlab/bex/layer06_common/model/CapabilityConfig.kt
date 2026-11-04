@@ -6,7 +6,19 @@ import java.util.UUID
 enum class CapabilityType { FUNCTION_CALL, MCP, SKILL }
 
 /** 网页能力独立保存服务凭据，不再依赖聊天模型连接。 */
-data class WebSearchConfig(val providerId: String = "deepseek", val apiKey: String = "", val timeoutMs: Long = 60_000)
+data class WebSearchSource(
+    val id: String = UUID.randomUUID().toString(), val name: String = "DeepSeek",
+    val baseUrl: String = "https://api.deepseek.com", val apiKey: String = "",
+    val timeoutMs: Long = 60_000, val tested: Boolean = false,
+) {
+    fun profile() = ModelProfile(providerId = "deepseek", baseUrl = baseUrl, apiKey = apiKey)
+}
+data class WebSearchConfig(val providerId: String = "deepseek", val apiKey: String = "", val timeoutMs: Long = 60_000,
+    val sources: List<WebSearchSource> = emptyList(), val selectedId: String? = null) {
+    val selected: WebSearchSource? get() = sources.firstOrNull { it.id == selectedId }
+}
+data class WebSearchInspection(val token: String = "", val busy: Boolean = false,
+    val success: Boolean = false, val failure: ChatFailure? = null)
 
 data class CapabilityOperation(val name: String, val description: String, val inputSchema: String)
 

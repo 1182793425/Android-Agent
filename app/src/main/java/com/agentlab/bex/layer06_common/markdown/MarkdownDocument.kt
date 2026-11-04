@@ -7,4 +7,6 @@ data class MarkdownSpan(val text: String, val kind: MarkdownSpanKind = MarkdownS
 data class MarkdownBlock(val offset: Int, val kind: MarkdownBlockKind, val text: String = "",
     val level: Int = 0, val language: String = "", val rows: List<List<String>> = emptyList(),
     val spans: List<MarkdownSpan> = emptyList(), val tableSpans: List<List<List<MarkdownSpan>>> = emptyList())
-data class MarkdownDocument(val source: String, val blocks: List<MarkdownBlock>)
+data class MarkdownRenderBlock(val block: MarkdownBlock, val part: Int = 0, val original: MarkdownBlock? = null)
+data class MarkdownDocument(val source: String, val blocks: List<MarkdownBlock>,
+    val renderBlocks: List<MarkdownRenderBlock> = blocks.map { MarkdownRenderBlock(it) })

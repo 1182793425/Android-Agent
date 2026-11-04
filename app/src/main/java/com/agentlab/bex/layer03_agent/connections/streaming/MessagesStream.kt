@@ -2,6 +2,7 @@ package com.agentlab.bex.layer03_agent.connections.streaming
 
 import com.agentlab.bex.layer03_agent.protocol.*
 import com.agentlab.bex.layer06_common.model.ChatFailure
+import com.agentlab.bex.layer06_common.model.TraceKind
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,7 +28,12 @@ internal class MessagesStream(private val progress: ((AiProgress) -> Unit)?) : S
                 val index = event.getInt("index")
                 if (message == null || index !in 0..255 || blocks.containsKey(index)) throw AiException(ChatFailure.RESPONSE)
                 blocks[index] = event.getJSONObject("content_block")
-                if (blocks.getValue(index).optString("type") in setOf("text", "thinking")) publish()
+                val block = blocks.getValue(index)
+                when (block.optString("type")) {
+                    "text" -> publisher.append(TraceKind.TEXT, block.optString("text"))
+                    "thinking" -> publisher.append(TraceKind.THINKING, block.optString("thinking"))
+                }
+                if (block.optString("type") in setOf("text", "thinking")) publish()
             }
             "content_block_delta" -> {
                 val index = event.getInt("index")
@@ -65,18 +71,23 @@ internal class MessagesStream(private val progress: ((AiProgress) -> Unit)?) : S
     }
 
     private fun append(index: Int, block: JSONObject, field: String, text: String) {
+        when (field) {
+            "text" -> publisher.append(TraceKind.TEXT, text)
+            "thinking" -> publisher.append(TraceKind.THINKING, text)
+        }
         fields.getOrPut(index to field) { StringBuilder(block.optString(field)) }.append(text)
     }
-    private fun publish() {
+    private fun publish(force: Boolean = false) {
         fun content(type: String, field: String) = buildString {
             blocks.forEach { (index, block) -> if (block.optString("type") == type)
                 append(fields[index to field] ?: block.optString(field)) }
         }
-        publisher.publish({ content("text", "text") }, { content("thinking", "thinking") })
+        publisher.publish({ content("text", "text") }, { content("thinking", "thinking") }, force)
     }
 
     override fun finish(): JSONObject {
         if (!stopped) throw AiException(ChatFailure.RESPONSE)
+        publish(force = true)
         return (message ?: throw AiException(ChatFailure.RESPONSE)).put("content", JSONArray(blocks.values.toList()))
     }
 }

@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.agentlab.bex.R
 
-enum class BexMenuIconKind { ADD, CHEVRON }
+enum class BexMenuIconKind { ADD, CHEVRON, FORWARD }
 
 /** 图标保持在同一个节点，通过图层形变，不在目标状态变化时直接替换图片。 */
 @Composable
@@ -31,7 +31,7 @@ fun BexAnimatedMenuIcon(kind: BexMenuIconKind, expanded: Boolean,
             }, tint = tint)
         } else {
             BexIcon(R.drawable.ic_chevron_down, null, Modifier.graphicsLayer {
-                rotationZ = rotation * progress.value
+                rotationZ = if (kind == BexMenuIconKind.FORWARD) -rotation / 2 * (1 - progress.value) else rotation * progress.value
             }, tint = tint)
         }
     }

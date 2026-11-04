@@ -15,11 +15,16 @@ data class ChatMessage(
     val reasoningText: String? = null,
     val requestedModel: String? = null,
     val toolExecutions: List<ToolExecutionStatus> = emptyList(),
+    val trace: List<ConversationTraceNode> = emptyList(),
+    val durationMs: Long? = null,
 )
 data class Conversation(
     val id: String = UUID.randomUUID().toString(),
     val messages: List<ChatMessage> = emptyList(),
+    val selection: ConversationSelection? = null,
 )
+
+data class ConversationSelection(val connectionId: String?, val modelId: String, val thinking: ThinkingEffort)
 enum class UiLanguage(val tag: String) { CN("zh-CN"), EN("en") }
 enum class UiThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -62,6 +67,7 @@ data class ChatSnapshot(
     val protocols: List<AiProtocol> = emptyList(),
     val inspection: ProfileInspection = ProfileInspection(),
     val capabilityInspection: CapabilityInspection = CapabilityInspection(),
+    val webInspection: WebSearchInspection = WebSearchInspection(),
 ) {
     val active: Conversation? get() = conversations.firstOrNull { it.id == activeId }
 }

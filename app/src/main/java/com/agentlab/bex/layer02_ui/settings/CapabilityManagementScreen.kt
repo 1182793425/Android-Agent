@@ -29,7 +29,6 @@ internal fun CapabilityManagementScreen(snapshot: ChatSnapshot, runtime: Executi
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var draft by remember { mutableStateOf(CapabilityConfig(type = CapabilityType.MCP)) }
-    var webDraft by remember { mutableStateOf(snapshot.settings.webSearch) }
     var webEditor by remember { mutableStateOf(false) }
     var editorOpen by remember { mutableStateOf(false) }
     var editorPrepared by remember { mutableStateOf(false) }
@@ -45,7 +44,7 @@ internal fun CapabilityManagementScreen(snapshot: ChatSnapshot, runtime: Executi
     LaunchedEffect(prepareEditor) { if (prepareEditor) { editorPrepared = true; skillsPrepared = true } }
     val rootInteractive = active && !editorOpen && !skillsOpen
     val closeEditor = {
-        runtime.cancelCapabilityInspection(); focus.clearFocus(); keyboard?.hide()
+        runtime.cancelCapabilityInspection(); runtime.cancelWebInspection(); focus.clearFocus(); keyboard?.hide()
         editorSettled = false; editorOpen = false
     }
     val openEditor: (CapabilityConfig?, Boolean) -> Unit = { config, web ->
@@ -54,7 +53,6 @@ internal fun CapabilityManagementScreen(snapshot: ChatSnapshot, runtime: Executi
             webEditor = web; exists = config != null; token = UUID.randomUUID().toString()
             editorSession = UUID.randomUUID().toString()
             draft = config ?: CapabilityConfig(type = CapabilityType.MCP)
-            webDraft = snapshot.settings.webSearch
             editorPrepared = true
             scope.launch { try { editorState.scrollToItem(0); editorOpen = true } finally { opening = false } }
         }
@@ -125,8 +123,7 @@ internal fun CapabilityManagementScreen(snapshot: ChatSnapshot, runtime: Executi
         BexPageOverlay(visible = editorOpen, onBack = closeEditor, backEnabled = active,
             keepComposed = editorPrepared, onOpened = { editorSettled = true }, onClosed = { editorSettled = false }) {
             if (webEditor) {
-                WebSearchSettingsPage(webDraft, snapshot, runtime, editorState, active && editorOpen, editorSession,
-                    { webDraft = it }, closeEditor)
+                WebSearchSettingsPage(snapshot, runtime, editorState, active && editorOpen, editorSession, closeEditor)
             } else {
                 CapabilityEditorPage(draft, snapshot, runtime, editorState, active && editorOpen, exists, token, editorSession,
                     labels.getValue(draft.type), edit, closeEditor, { deleting = true })

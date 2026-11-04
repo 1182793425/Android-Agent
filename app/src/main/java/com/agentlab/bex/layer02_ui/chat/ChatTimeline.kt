@@ -1,5 +1,6 @@
 package com.agentlab.bex.layer02_ui.chat
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,85 +9,294 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import com.agentlab.bex.R
-import com.agentlab.bex.layer02_ui.chat.markdown.ChatMarkdown
+import com.agentlab.bex.layer02_ui.chat.markdown.rememberMarkdownDocument
+import com.agentlab.bex.layer02_ui.chat.markdown.MarkdownSliceContent
+import com.agentlab.bex.layer06_common.markdown.MarkdownRenderBlock
+import com.agentlab.bex.layer06_common.markdown.MarkdownBlockKind
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.flow.StateFlow
+
+private enum class TimelineRowKind { USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT }
+private data class TimelineRow(val key: String, val kind: TimelineRowKind, val message: ChatMessage? = null,
+    val block: MarkdownRenderBlock? = null, val messageId: String = message?.id.orEmpty(),
+    val node: ConversationTraceNode? = null, val status: ToolExecutionStatus? = null,
+    val phase: ConversationPhase? = null, val running: Boolean = false, val expansionKey: String = key)
+/** 索引只保存分组边界，流式更新不复制整段历史的每一行。 */
+private class TimelineRowGroups {
+    private val groups = mutableListOf<List<TimelineRow>>()
+    fun add(row: TimelineRow) { groups.add(listOf(row)) }
+    fun addAll(rows: List<TimelineRow>) { if (rows.isNotEmpty()) groups.add(rows) }
+    fun indexed(): List<TimelineRow> = TimelineRowIndex(groups.toList())
+}
+private class TimelineRowIndex(private val groups: List<List<TimelineRow>>) : AbstractList<TimelineRow>() {
+    private val ends = IntArray(groups.size)
+    override val size: Int
+    init {
+        var count = 0
+        groups.forEachIndexed { index, group -> count += group.size; ends[index] = count }
+        size = count
+    }
+    override fun get(index: Int): TimelineRow {
+        if (index !in 0 until size) throw IndexOutOfBoundsException(index.toString())
+        val found = ends.binarySearch(index + 1)
+        val group = if (found >= 0) found else -found - 1
+        val start = if (group == 0) 0 else ends[group - 1]
+        return groups[group][index - start]
+    }
+}
+
+private data class ParsedTimelineRows(val ready: Boolean, val rows: List<TimelineRow>)
+
+@Composable
+private fun rememberMarkdownRows(id: String, text: String, streaming: Boolean, messageId: String): ParsedTimelineRows {
+    val document = rememberMarkdownDocument(id, text, streaming)
+    val rows = remember(id, document) { document?.renderBlocks?.map { block ->
+        TimelineRow(id + ":" + block.block.offset + ":" + block.part, TimelineRowKind.BODY,
+            block = block, messageId = messageId)
+    }.orEmpty() }
+    return ParsedTimelineRows(text.isEmpty() || document != null, rows)
+}
+
+private data class TailLayout(val following: Boolean, val moving: Boolean, val lastIndex: Int, val overflow: Int?)
 
 /** 高频流式状态只在消息区域订阅，消息 ID 和 Markdown 块身份不随分片改变。 */
 @Composable
 internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, busy: Boolean,
     liveState: StateFlow<ChatLiveSnapshot>, listState: LazyListState, modifier: Modifier,
-    onOpenWebPage: (String) -> Boolean, interactive: Boolean) {
-    val live by liveState.collectAsState()
-    val execution = live.executionStatus?.takeIf { it.conversationId == conversationId }
+    onOpenWebPage: (String) -> Boolean, interactive: Boolean, initialScrollToEnd: Boolean) {
+    val collectedLive by produceState(liveState.value.takeIf {
+        it.executionStatus?.conversationId == conversationId
+    } ?: ChatLiveSnapshot(), liveState, conversationId, interactive) {
+        // 隐藏页面不消费分片；其他会话的输出也不驱动当前历史重组。
+        if (interactive) liveState.collect { snapshot ->
+            value = snapshot.takeIf { it.executionStatus?.conversationId == conversationId } ?: ChatLiveSnapshot()
+        }
+    }
+    // 取消/终态由低频状态触发时直接读取最新值，避免隐藏期间冻结的草稿短暂回显。
+    val latestLive = liveState.value
+    val live = if (!busy || collectedLive.executionStatus?.messageId != latestLive.executionStatus?.messageId)
+        latestLive else collectedLive
+    // 两个 StateFlow 的 UI 订阅不保证同帧到达；过渡期间保留同会话临时节点。
+    val retainedLive = remember(conversationId) { arrayOfNulls<ChatLiveSnapshot>(1) }
+    val visibleLive = if (busy && live.executionStatus == null) retainedLive[0] ?: live else live
+    SideEffect {
+        if (live.executionStatus?.conversationId == conversationId) retainedLive[0] = live
+        else if (!busy) retainedLive[0] = null
+    }
+    val execution = visibleLive.executionStatus?.takeIf { it.conversationId == conversationId }
     val pending = execution?.takeIf { messages.lastOrNull()?.id != it.messageId }?.let {
-        live.message ?: ChatMessage(id = it.messageId, role = ChatRole.ASSISTANT, text = "")
+        visibleLive.message ?: ChatMessage(id = it.messageId, role = ChatRole.ASSISTANT, text = "")
     }
-    var previousSize by remember(conversationId) { mutableIntStateOf(messages.size) }
-    var followTail by remember(conversationId) { mutableStateOf(!listState.canScrollForward) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { moving ->
-            if (!moving) followTail = !listState.canScrollForward
+    val timeline = if (pending == null) messages else messages + pending
+    val expanded = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
+    val tableScrolls = remember(conversationId) { mutableMapOf<String, ScrollState>() }
+    var lastRunningId by remember(conversationId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(busy, pending?.id) {
+        val runningId = pending?.id.takeIf { busy }
+        if (lastRunningId != null && lastRunningId != runningId) {
+            val prefix = lastRunningId + ":"
+            expanded.keys.filter { it.startsWith(prefix) }.forEach { expanded.remove(it) }
         }
+        lastRunningId = runningId
     }
-    LaunchedEffect(conversationId, messages.size) {
-        if (messages.size > previousSize) {
-            followTail = true
-            listState.scrollToItem(messages.lastIndex)
-        }
-        previousSize = messages.size
-    }
-    LaunchedEffect(listState, busy, interactive) {
-        if (busy && interactive) snapshotFlow {
-            val info = listState.layoutInfo
-            val tail = info.visibleItemsInfo.lastOrNull()
-            Triple(info.totalItemsCount, tail?.offset, tail?.size)
-        }.collect {
-            // 观察真实排版增长，后台 Markdown 完成排版后也能跟随；用户上翻期间不抢滚动。
-            if (followTail && !listState.isScrollInProgress) listState.scrollBy(Float.MAX_VALUE)
-        }
-    }
-    LazyColumn(state = listState, modifier = modifier,
-        contentPadding = PaddingValues(horizontal = BexStyle.xl, vertical = BexStyle.lg),
-        verticalArrangement = Arrangement.spacedBy(BexStyle.md)) {
-        items(messages, key = { it.id }, contentType = { it.role }) { message ->
-            if (message.role == ChatRole.USER) {
-                Row(Modifier.fillMaxWidth().padding(start = BexStyle.indent), horizontalArrangement = Arrangement.End) {
-                    BexPanel(shape = BexShapes.panel, color = BexTheme.colors.selected) {
-                        SelectionContainer {
-                            BexText(message.text, Modifier.widthIn(max = BexStyle.messageMax)
-                                .padding(horizontal = BexStyle.lg, vertical = BexStyle.md))
+    var historyReady = true
+    val rowGroups = TimelineRowGroups()
+    with(rowGroups) {
+        timeline.forEach { message -> key(message.id) {
+            if (message.role == ChatRole.USER) add(TimelineRow(message.id, TimelineRowKind.USER, message))
+            else {
+                val liveMessage = busy && pending?.id == message.id
+                val phase = execution?.takeIf { it.messageId == message.id }?.phase
+                val statuses = if (liveMessage) execution?.tools.orEmpty() else message.toolExecutions
+                val summaryKey = message.id + ":process"
+                val hasProcess = message.durationMs != null || message.trace.isNotEmpty() ||
+                    !message.reasoningText.isNullOrEmpty() || statuses.isNotEmpty()
+                if (!liveMessage && hasProcess) add(TimelineRow(summaryKey, TimelineRowKind.SUMMARY, message))
+                if (liveMessage && message.trace.firstOrNull()?.kind != TraceKind.THINKING)
+                    add(TimelineRow(summaryKey, TimelineRowKind.STATUS, messageId = message.id, phase = phase, running = true))
+                val showProcess = liveMessage || expanded[summaryKey] == true
+                // 收起时只为最终正文建立组合节点，不进入隐藏过程的解析和状态分支。
+                val displayedTrace = remember(message.trace, showProcess) {
+                    if (showProcess) message.trace else message.trace.filter { it.finalAnswer }
+                }
+                displayedTrace.forEachIndexed { index, node -> key(node.id) {
+                    if (node.finalAnswer || showProcess) when (node.kind) {
+                        TraceKind.TEXT -> {
+                            val body = rememberMarkdownRows(node.id, node.text, liveMessage && index == message.trace.lastIndex, message.id)
+                            if (!liveMessage && node.finalAnswer && !body.ready) historyReady = false
+                            addAll(body.rows)
+                        }
+                        TraceKind.THINKING -> {
+                            val headerKey = if (liveMessage && index == 0) summaryKey else node.id + ":heading"
+                            add(TimelineRow(headerKey, TimelineRowKind.THINKING, messageId = message.id,
+                                running = liveMessage && index == message.trace.lastIndex && phase == ConversationPhase.THINKING,
+                                expansionKey = node.id))
+                            if (expanded[node.id] == true) {
+                                if (node.text.isEmpty()) add(TimelineRow(node.id + ":empty", TimelineRowKind.HINT, messageId = message.id))
+                                else addAll(rememberMarkdownRows(node.id, node.text,
+                                    liveMessage && index == message.trace.lastIndex, message.id).rows)
+                            }
+                        }
+                        TraceKind.TOOL -> {
+                            val status = statuses.firstOrNull { it.callId == node.callId }
+                            add(TimelineRow(node.id + ":heading", TimelineRowKind.TOOL, messageId = message.id,
+                                status = status, running = liveMessage, expansionKey = node.id))
+                            if (expanded[node.id] == true) add(TimelineRow(node.id + ":detail", TimelineRowKind.DETAIL,
+                                messageId = message.id, node = node, status = status))
                         }
                     }
-                }
-            } else AssistantAnswer(message, null, false, onOpenWebPage, interactive)
+                } }
+                if (liveMessage && phase in setOf(ConversationPhase.WAITING_MODEL, ConversationPhase.PREPARING) && message.trace.isNotEmpty())
+                    add(TimelineRow(message.id + ":waiting:" + message.trace.last().id, TimelineRowKind.STATUS,
+                        messageId = message.id, phase = phase, running = true))
+                // 旧记录沿用已有思考和终态，不推断精确工具插入位置。
+                if (message.trace.isEmpty()) {
+                    if (showProcess && !message.reasoningText.isNullOrEmpty()) addAll(
+                        rememberMarkdownRows(message.id + ":legacy-thinking", message.reasoningText, liveMessage, message.id).rows)
+                    if (showProcess) statuses.forEach { status ->
+                        val id = message.id + ":legacy-tool:" + status.callId
+                        add(TimelineRow(id, TimelineRowKind.TOOL, messageId = message.id, status = status,
+                            running = liveMessage, expansionKey = id))
+                        if (expanded[id] == true) add(TimelineRow(id + ":missing", TimelineRowKind.HINT, messageId = message.id))
+                    }
+                    val body = rememberMarkdownRows(message.id + ":answer", message.text, liveMessage, message.id)
+                    if (!liveMessage && !body.ready) historyReady = false
+                    addAll(body.rows)
+                } else if (!liveMessage && showProcess && message.trace.none { !it.finalAnswer })
+                    add(TimelineRow(message.id + ":no-thinking", TimelineRowKind.HINT, messageId = message.id))
+            }
+        } }
+    }
+    val rows = rowGroups.indexed()
+    var initialPositioned by remember(conversationId, listState) { mutableStateOf(!initialScrollToEnd) }
+    LaunchedEffect(conversationId, historyReady, rows.size) {
+        if (!initialPositioned && historyReady && rows.isNotEmpty()) {
+            listState.scrollToItem(rows.lastIndex)
+            initialPositioned = true
         }
-        if (pending != null) item(key = pending.id, contentType = ChatRole.ASSISTANT) {
-            AssistantAnswer(pending, execution, busy, onOpenWebPage, interactive)
+    }
+    var previousLastId by remember(conversationId) { mutableStateOf(messages.lastOrNull()?.id) }
+    var followTail by remember(conversationId, listState) { mutableStateOf(!listState.canScrollForward) }
+    val userScroll = remember(conversationId, listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // 触摸或鼠标滚动立即交还控制权，程序补偿滚动不会关闭跟随。
+                if (source == NestedScrollSource.UserInput && available.y != 0f) followTail = false
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(conversationId, listState) {
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }.collect { (moving, canForward) ->
+            // 只有重新到达底部才恢复跟随，布局增长不能反过来关闭跟随。
+            if (!moving && !canForward) followTail = true
+        }
+    }
+    LaunchedEffect(conversationId, messages.lastOrNull()?.id) {
+        val last = messages.lastOrNull()
+        // 仅主动发送的新问题触发一次定位；回答落盘不能跳到长回答的开头。
+        if (last != null && last.id != previousLastId && last.role == ChatRole.USER && interactive) {
+            followTail = true
+            val target = rows.indexOfFirst { it.messageId == last.id }
+            if (target >= 0) listState.scrollToItem(target)
+        }
+        previousLastId = last?.id
+    }
+    LaunchedEffect(conversationId, listState, interactive) {
+        if (interactive) snapshotFlow {
+            val info = listState.layoutInfo
+            val tail = info.visibleItemsInfo.lastOrNull()
+            val overflow = if (tail != null && tail.index == info.totalItemsCount - 1)
+                (tail.offset + tail.size + info.afterContentPadding - info.viewportEndOffset).coerceAtLeast(0) else null
+            TailLayout(followTail, listState.isScrollInProgress, info.totalItemsCount - 1, overflow)
+        }.collect { layout ->
+            if (layout.following && !layout.moving && layout.lastIndex >= 0) {
+                // 新尾项尚未进入视口时只定位该项；已可见时仅补偿实际溢出像素。
+                if (layout.overflow == null) listState.scrollToItem(layout.lastIndex)
+                else if (layout.overflow > 0) listState.scrollBy(layout.overflow.toFloat())
+            }
+        }
+    }
+    var historyInitialized by remember(conversationId) { mutableStateOf(false) }
+    SideEffect { if (historyReady) historyInitialized = true }
+    // 初次进入等待历史行索引；后续短回答解析不能卸载正在显示的列表。
+    if (!historyReady && !historyInitialized) {
+        Box(modifier)
+        return
+    }
+    val rowMotion = BexMotion.control
+    LazyColumn(state = listState, modifier = modifier.nestedScroll(userScroll),
+        contentPadding = PaddingValues(horizontal = BexStyle.xl, vertical = BexStyle.lg),
+        verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
+        items(rows, key = { it.key }, contentType = {
+            if (it.kind in setOf(TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING, TimelineRowKind.TOOL)) "process" else it.kind
+        }) { row ->
+            val message = row.message
+            val toggle = { expanded[row.expansionKey] = expanded[row.expansionKey] != true }
+            val animateDetails = row.kind == TimelineRowKind.DETAIL || row.kind == TimelineRowKind.HINT
+            // 正文和历史行不做位移/淡入动画，避免流式增长与跟随滚动反复争夺布局。
+            Box(Modifier.fillMaxWidth().animateItem(
+                fadeInSpec = if (animateDetails) rowMotion.spec(true) else null,
+                placementSpec = null,
+                fadeOutSpec = if (animateDetails) rowMotion.spec(false) else null)) {
+                when (row.kind) {
+                    TimelineRowKind.USER -> if (message != null) {
+                        Row(Modifier.fillMaxWidth().padding(start = BexStyle.indent), horizontalArrangement = Arrangement.End) {
+                            BexPanel(shape = BexShapes.panel, color = BexTheme.colors.selected) {
+                                SelectionContainer {
+                                    BexText(message.text, Modifier.widthIn(max = BexStyle.messageMax)
+                                        .padding(horizontal = BexStyle.lg, vertical = BexStyle.md))
+                                }
+                            }
+                        }
+                    }
+                    TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING, TimelineRowKind.TOOL ->
+                        TimelineProcessEntry(row, expanded[row.expansionKey] == true, interactive, toggle)
+                    TimelineRowKind.DETAIL -> Column(verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
+                        SelectionContainer { BexText(row.node?.text.orEmpty(), style = BexTheme.caption) }
+                        row.status?.let { ToolProcessMetrics(it) }
+                        row.status?.errorCode?.let { BexText(it, style = BexTheme.caption, color = BexTheme.colors.error) }
+                    }
+                    TimelineRowKind.HINT -> BexText(stringResource(R.string.process_details_unavailable),
+                        style = BexTheme.caption, color = BexTheme.colors.muted)
+                    TimelineRowKind.BODY -> row.block?.let {
+                        val tableScroll = if (it.block.kind == MarkdownBlockKind.TABLE) tableScrolls.getOrPut(
+                            row.messageId + ":" + it.block.offset + ":" + row.key.substringBeforeLast(":")) { ScrollState(0) } else null
+                        MarkdownSliceContent(it, onOpenWebPage, interactive, tableScroll)
+                    }
+                }
+            }
         }
     }
 }
 
-/** AI 回答直接铺在页面背景上，仅代码块和用户消息使用局部底色。 */
+/** 所有状态使用同一个组合入口，连接、思考和总用时切换时保留原地文字过渡。 */
 @Composable
-private fun AssistantAnswer(message: ChatMessage, execution: ConversationExecutionStatus?, streaming: Boolean,
-    onOpenWebPage: (String) -> Boolean, interactive: Boolean) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-        if (execution != null) ConversationActivity(execution.phase)
-        ToolActivity(execution?.tools ?: message.toolExecutions, live = streaming, interactive = interactive)
-        if (!message.reasoningText.isNullOrEmpty()) {
-            var expanded by remember(message.id) { mutableStateOf(false) }
-            BexToolButton({ expanded = !expanded }, stringResource(R.string.thinking_title), compact = true, enabled = interactive) {
-                BexText(stringResource(R.string.thinking_title), style = BexTheme.caption, color = BexTheme.colors.muted)
-                Spacer(Modifier.width(BexStyle.xs))
-                BexAnimatedMenuIcon(BexMenuIconKind.CHEVRON, expanded)
-            }
-            if (expanded) ChatMarkdown(message.id + ":thinking", message.reasoningText, streaming, onOpenWebPage, interactive)
-        }
-        if (message.text.isNotEmpty()) ChatMarkdown(message.id, message.text, streaming, onOpenWebPage, interactive, Modifier.fillMaxWidth())
-        if (message.webEvidence.isNotEmpty()) WebSources(message.webEvidence, onOpenWebPage, active = interactive)
+private fun TimelineProcessEntry(row: TimelineRow, expanded: Boolean, interactive: Boolean, onClick: () -> Unit) {
+    if (row.kind == TimelineRowKind.TOOL) {
+        ToolProcessHeader(row.status, expanded, interactive, row.running, onClick)
+        return
     }
+    val label = when (row.kind) {
+        TimelineRowKind.SUMMARY -> row.message?.durationMs?.let {
+            stringResource(R.string.process_duration, it / 60_000, it / 1000 % 60)
+        } ?: stringResource(R.string.process_history)
+        TimelineRowKind.THINKING -> stringResource(if (row.running) R.string.process_thinking else R.string.process_thought)
+        else -> stringResource(when (row.phase) {
+            ConversationPhase.PREPARING, ConversationPhase.WAITING_MODEL -> R.string.process_connecting
+            ConversationPhase.RESPONDING -> R.string.conversation_responding
+            ConversationPhase.USING_TOOL -> R.string.conversation_using_tool
+            ConversationPhase.FAILED -> R.string.conversation_failed
+            ConversationPhase.CANCELLED -> R.string.conversation_cancelled
+            else -> R.string.process_thinking
+        })
+    }
+    ProcessHeader(label, row.running, expanded, interactive, onClick, arrow = row.kind != TimelineRowKind.STATUS)
 }
