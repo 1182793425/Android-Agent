@@ -1,0 +1,12 @@
+<resources>
+    <color name="bex_background">#FAFAFA</color>
+    <color name="bex_panel">#FFFFFF</color>
+    <color name="bex_text">#202124</color>
+    <color name="bex_muted">#676B72</color>
+    <color name="bex_border">#DDDFE3</color>
+    <color name="bex_selected">#EBEDF0</color>
+    <color name="bex_accent">#2D6CDF</color>
+    <color name="bex_on_accent">#FFFFFF</color>
+    <color name="bex_error">#B3261E</color>
+    <color name="bex_brand">#4D6BFE</color>
+</resources>

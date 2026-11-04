@@ -1,137 +1,84 @@
 package com.agentlab.bex.layer02_ui.chat
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import com.agentlab.bex.layer02_ui.components.BexMotion
+import com.agentlab.bex.layer02_ui.components.BexStyle
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.Text
+import com.agentlab.bex.layer02_ui.components.BexTheme
+import com.agentlab.bex.layer02_ui.components.BexText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agentlab.bex.R
 
-/** 欢迎内容使用稳定的窗口区域；键盘出现时只淡出提示卡，保留原位置。 */
+/** 每次进入空白对话时选一句欢迎语，重组或键盘变化时保持不变。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatWelcome(onSuggestion: (String) -> Unit, modifier: Modifier = Modifier) {
-    val keyboardVisible = WindowInsets.isImeVisible
-    val suggestionsOpacity = animateFloatAsState(
-        targetValue = if (keyboardVisible) 0f else 1f,
-        animationSpec = tween(120),
-        label = "提示卡透明度",
-    )
-    BoxWithConstraints(modifier = modifier) {
-        val compact = maxHeight < 460.dp
-        Box(
-            modifier = Modifier.fillMaxSize().padding(bottom = if (compact) 100.dp else 160.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = stringResource(R.string.chat_welcome_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center,
-                )
-                if (!compact) {
-                    Spacer(modifier = Modifier.height(28.dp))
-                    Column(
-                        modifier = Modifier
-                            // 动画数值仅在图层中读取，不让淡出动画反复重组提示卡。
-                            .graphicsLayer { alpha = suggestionsOpacity.value }
-                            .then(if (keyboardVisible) Modifier.clearAndSetSemantics {} else Modifier),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        chatSuggestions.chunked(2).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { suggestion ->
-                                    ChatSuggestionCard(
-                                        suggestion = suggestion,
-                                        enabled = !keyboardVisible,
-                                        onSuggestion = onSuggestion,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+internal fun ChatWelcome(modifier: Modifier = Modifier) {
+    val greetings = stringArrayResource(R.array.chat_welcome_messages)
+    val greetingIndex = rememberSaveable { greetings.indices.random() }
+    val density = LocalDensity.current
+    val keyboardHeight = WindowInsets.imeAnimationTarget.getBottom(density)
+    val navigationHeight = WindowInsets.navigationBars.getBottom(density)
+    // 根据输入法动画的目标判断方向，在开始收起时立即回落，不等可见状态变为 false。
+    val keyboardVisible = keyboardHeight > navigationHeight
+    // 收起时目标 Insets 会立刻归零，保留展开高度让返回动画完整执行。
+    val lastKeyboardHeight = remember { mutableIntStateOf(0) }
+    SideEffect {
+        if (keyboardHeight > navigationHeight) lastKeyboardHeight.intValue = keyboardHeight
     }
-}
-
-@Composable
-private fun ChatSuggestionCard(
-    suggestion: ChatSuggestion,
-    enabled: Boolean,
-    onSuggestion: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val prompt = stringResource(suggestion.prompt)
-    OutlinedCard(
-        onClick = { onSuggestion(prompt) },
-        enabled = enabled,
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.outlinedCardColors(containerColor = Color.Transparent),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+    val expandedKeyboardHeight = if (keyboardHeight > navigationHeight) {
+        keyboardHeight
+    } else {
+        lastKeyboardHeight.intValue
+    }
+    val motion = BexMotion.welcome
+    val transition = updateTransition(keyboardVisible, label = "欢迎语键盘过渡")
+    val offset = transition.animateFloat(
+        transitionSpec = {
+            motion.spec(targetState)
+        },
+        label = "欢迎语位移进度",
+    ) { visible -> if (visible) 1f else 0f }
+    val opacity = transition.animateFloat(
+        transitionSpec = {
+            motion.spec(targetState)
+        },
+        label = "欢迎语透明度",
+    ) { visible -> motion.alpha(visible) }
+    BoxWithConstraints(
+        modifier = modifier.padding(horizontal = BexStyle.xl),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                painter = painterResource(suggestion.icon),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(stringResource(suggestion.title), style = MaterialTheme.typography.bodyMedium)
-        }
+        // 使用输入法的最终高度，避免逐帧追逐系统键盘动画；限制上移距离以兼容横屏。
+        val keyboardOffset = ((expandedKeyboardHeight - navigationHeight).coerceAtLeast(0) / 2f)
+            .coerceAtMost(with(density) { maxHeight.toPx() } * 0.32f)
+        BexText(
+            text = greetings[greetingIndex % greetings.size],
+            modifier = Modifier.graphicsLayer {
+                translationY = -keyboardOffset * offset.value
+                alpha = opacity.value
+            },
+            style = BexTheme.title,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
-
-/** 提示卡只负责填入草稿，不执行工具或请求模型。 */
-private data class ChatSuggestion(val title: Int, val prompt: Int, val icon: Int)
-
-private val chatSuggestions = listOf(
-    ChatSuggestion(R.string.chat_suggestion_explain, R.string.chat_prompt_explain, R.drawable.ic_lightbulb),
-    ChatSuggestion(R.string.chat_suggestion_organize, R.string.chat_prompt_organize, R.drawable.ic_chat_bubble),
-    ChatSuggestion(R.string.chat_suggestion_write, R.string.chat_prompt_write, R.drawable.ic_edit_note),
-    ChatSuggestion(R.string.chat_suggestion_code, R.string.chat_prompt_code, R.drawable.ic_code),
-)
