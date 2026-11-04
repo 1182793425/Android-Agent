@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 间距仅允许这些档位。新增档位须有明确设计需求。 -->
+    <dimen name="bex_space_none">0dp</dimen>
+    <dimen name="bex_space_xs">3dp</dimen>
+    <dimen name="bex_space_sm">7dp</dimen>
+    <dimen name="bex_space_md">11dp</dimen>
+    <dimen name="bex_space_lg">15dp</dimen>
+    <dimen name="bex_space_xl">23dp</dimen>
+    <dimen name="bex_space_indent">39dp</dimen>
+    <!-- 交互区与可见控件分离：全部底栏按钮同一档。 -->
+    <dimen name="bex_touch_target">47dp</dimen>
+    <dimen name="bex_control_size">39dp</dimen>
+    <dimen name="bex_icon_size">19dp</dimen>
+    <dimen name="bex_header_height">55dp</dimen>
+    <dimen name="bex_menu_row_height">47dp</dimen>
+    <dimen name="bex_border_width">1dp</dimen>
+    <dimen name="bex_stroke_width">1dp</dimen>
+    <!-- 全项目非圆形控件仅使用同一个圆角半径。 -->
+    <dimen name="bex_corner_radius">24dp</dimen>
+    <!-- active 内框的统一内缩距离；内圆角 = 外圆角 - 内缩，不另设圆角数值。 -->
+    <dimen name="bex_active_inset">@dimen/bex_space_sm</dimen>
+    <dimen name="bex_menu_max_height">319dp</dimen>
+    <dimen name="bex_drawer_max_width">339dp</dimen>
+    <dimen name="bex_message_max_width">559dp</dimen>
+    <dimen name="bex_content_max_width">839dp</dimen>
+    <!-- 字号和行高仅允许以下档位，使用 sp 尊重系统字体缩放。 -->
+    <dimen name="bex_text_small">13sp</dimen>
+    <dimen name="bex_text_body">15sp</dimen>
+    <dimen name="bex_text_heading">17sp</dimen>
+    <dimen name="bex_text_title">21sp</dimen>
+    <dimen name="bex_line_small">19sp</dimen>
+    <dimen name="bex_line_body">23sp</dimen>
+    <dimen name="bex_line_title">27sp</dimen>
+    <!-- 过渡动画：每个场景的 enter / exit 为一对，单位毫秒，不参与 dp/sp 缩放。 -->
+    <integer name="bex_motion_drawer_enter_ms">220</integer>
+    <integer name="bex_motion_drawer_exit_ms">160</integer>
+    <integer name="bex_motion_menu_enter_ms">220</integer>
+    <integer name="bex_motion_menu_exit_ms">160</integer>
+    <integer name="bex_motion_welcome_enter_ms">240</integer>
+    <integer name="bex_motion_welcome_exit_ms">140</integer>
+    <!-- 统一进入曲线 cubic-bezier(0.2, 0.7, 0.3, 1)：快速响应、平缓落位，避免起步等待。百分比为无量纲控制点。 -->
+    <fraction name="bex_motion_enter_x1">20%</fraction>
+    <fraction name="bex_motion_enter_y1">70%</fraction>
+    <fraction name="bex_motion_enter_x2">30%</fraction>
+    <fraction name="bex_motion_enter_y2">100%</fraction>
+    <!-- 统一退出曲线 cubic-bezier(0.3, 0, 0.7, 1)：短程对称加减速，避免长时间减速拖尾。 -->
+    <fraction name="bex_motion_exit_x1">30%</fraction>
+    <fraction name="bex_motion_exit_y1">0%</fraction>
+    <fraction name="bex_motion_exit_x2">70%</fraction>
+    <fraction name="bex_motion_exit_y2">100%</fraction>
+    <!-- 连续加载旋转不是进出过渡，单独管理周期。 -->
+    <integer name="bex_motion_loading_cycle_ms">900</integer>
+    <!-- 透明度与位移共享各场景的进入/退出时长及曲线。 -->
+    <fraction name="bex_motion_drawer_enter_alpha">100%</fraction>
+    <fraction name="bex_motion_drawer_exit_alpha">0%</fraction>
+    <fraction name="bex_motion_menu_enter_alpha">100%</fraction>
+    <fraction name="bex_motion_menu_exit_alpha">0%</fraction>
+    <!-- 欢迎语：进入键盘展开状态时变淡，退出该状态时恢复。 -->
+    <fraction name="bex_motion_welcome_enter_alpha">65%</fraction>
+    <fraction name="bex_motion_welcome_exit_alpha">100%</fraction>
+    <fraction name="bex_motion_scrim_max_alpha">35%</fraction>
+    <!-- 同窗口页面层级切换，底层保留到返回。 -->
+    <integer name="bex_motion_page_enter_ms">240</integer>
+    <integer name="bex_motion_page_exit_ms">180</integer>
+    <fraction name="bex_motion_page_enter_alpha">100%</fraction>
+    <fraction name="bex_motion_page_exit_alpha">0%</fraction>
+    <!-- 菜单按钮形变的旋转幅度；时长与曲线共用对应菜单的进出规格。 -->
+    <integer name="bex_motion_add_icon_rotation_degrees">90</integer>
+    <integer name="bex_motion_chevron_rotation_degrees">180</integer>
+</resources>

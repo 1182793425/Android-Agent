@@ -1,177 +1,120 @@
 package com.agentlab.bex.layer07_storage
 
-import android.content.ContentValues
 import android.content.Context
+import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.agentlab.bex.layer05_common.model.ChatMessage
-import com.agentlab.bex.layer05_common.model.ChatRole
-import com.agentlab.bex.layer05_common.model.ExecutionSource
-import com.agentlab.bex.layer05_common.model.ExecutionTask
-import com.agentlab.bex.layer05_common.model.TaskStatus
+import com.agentlab.bex.layer05_common.model.*
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** SQLite 本地保存聊天消息；数据库文件由 Android 放在应用私有目录。 */
-class ChatStorage(context: Context) :
-    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
-
+/** Canonical message payloads are chunked so web evidence cannot overflow a single CursorWindow row. */
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversations.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE $TABLE_MESSAGES (
-                $COLUMN_ID INTEGER PRIMARY KEY AUTOINCREMENT,
-                $COLUMN_ROLE TEXT NOT NULL,
-                $COLUMN_TEXT TEXT NOT NULL,
-                $COLUMN_CREATED_AT INTEGER NOT NULL
-            )
-            """.trimIndent(),
-        )
-        createTaskTable(db)
+        // Keep the old empty column to make the v1 migration explicit and transactional.
+        db.execSQL("CREATE TABLE conversations (id TEXT PRIMARY KEY, position INTEGER NOT NULL, messages TEXT NOT NULL DEFAULT '[]')")
+        createMessageTables(db)
     }
-
+    private fun createMessageTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE chat_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, position INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX chat_messages_order ON chat_messages(conversation_id, position)")
+        db.execSQL("CREATE TABLE chat_message_chunks (message_id TEXT NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(message_id, part))")
+    }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
-            createTaskTable(db)
+            createMessageTables(db)
+            // SQLite substr/length operate on Unicode characters, so even an oversized legacy
+            // conversation is read in small rows without splitting surrogate pairs.
+            db.rawQuery("SELECT id, length(messages) FROM conversations ORDER BY position", null).use { chats ->
+                while (chats.moveToNext()) {
+                    val id = chats.getString(0)
+                    val length = chats.getInt(1)
+                    val payload = buildString {
+                        var offset = 1
+                        while (offset <= length) {
+                            db.rawQuery("SELECT substr(messages, ?, ?) FROM conversations WHERE id = ?",
+                                arrayOf(offset.toString(), CHUNK_CHARACTERS.toString(), id)).use { chunk ->
+                                check(chunk.moveToFirst())
+                                append(chunk.getString(0))
+                            }
+                            offset += CHUNK_CHARACTERS
+                        }
+                    }
+                    val messages = JSONArray(payload)
+                    for (index in 0 until messages.length()) writeMessage(db, id, index, messages.getJSONObject(index))
+                }
+            }
+            db.execSQL("UPDATE conversations SET messages = '[]'")
         }
     }
-
-    fun addMessage(role: ChatRole, text: String) {
-        val values = ContentValues().apply {
-            put(COLUMN_ROLE, role.name)
-            put(COLUMN_TEXT, text)
-            put(COLUMN_CREATED_AT, System.currentTimeMillis())
-        }
-        writableDatabase.insertOrThrow(TABLE_MESSAGES, null, values)
-    }
-
-    fun createTask(source: ExecutionSource, command: String): Long {
-        val now = System.currentTimeMillis()
-        val values = ContentValues().apply {
-            put(COLUMN_TASK_SOURCE, source.name)
-            put(COLUMN_TASK_COMMAND, command)
-            put(COLUMN_TASK_STATUS, TaskStatus.PENDING.name)
-            put(COLUMN_TASK_CREATED_AT, now)
-            put(COLUMN_TASK_UPDATED_AT, now)
-        }
-        return writableDatabase.insertOrThrow(TABLE_TASKS, null, values)
-    }
-
-    fun setTaskStatus(taskId: Long, status: TaskStatus, errorSummary: String? = null) {
-        val values = ContentValues().apply {
-            put(COLUMN_TASK_STATUS, status.name)
-            put(COLUMN_TASK_UPDATED_AT, System.currentTimeMillis())
-            put(COLUMN_TASK_ERROR, errorSummary)
-        }
-        writableDatabase.update(
-            TABLE_TASKS,
-            values,
-            "$COLUMN_TASK_ID = ?",
-            arrayOf(taskId.toString()),
-        )
-    }
-
-    fun markUnfinishedTasksFailed() {
-        val values = ContentValues().apply {
-            put(COLUMN_TASK_STATUS, TaskStatus.FAILED.name)
-            put(COLUMN_TASK_UPDATED_AT, System.currentTimeMillis())
-            put(COLUMN_TASK_ERROR, ERROR_PROCESS_RESTARTED)
-        }
-        writableDatabase.update(
-            TABLE_TASKS,
-            values,
-            "$COLUMN_TASK_STATUS IN (?, ?)",
-            arrayOf(TaskStatus.PENDING.name, TaskStatus.RUNNING.name),
-        )
-    }
-
-    fun loadMessages(): List<ChatMessage> {
-        val messages = mutableListOf<ChatMessage>()
-        readableDatabase.query(
-            TABLE_MESSAGES,
-            arrayOf(COLUMN_ID, COLUMN_ROLE, COLUMN_TEXT, COLUMN_CREATED_AT),
-            null,
-            null,
-            null,
-            null,
-            "$COLUMN_ID ASC",
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                messages += ChatMessage(
-                    id = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_ID)),
-                    role = ChatRole.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_ROLE))),
-                    text = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_TEXT)),
-                    createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_CREATED_AT)),
-                )
+    fun load(): List<Conversation> {
+        val db = readableDatabase
+        return db.rawQuery("SELECT id FROM conversations ORDER BY position", null).use { chats ->
+            buildList {
+                while (chats.moveToNext()) {
+                    val id = chats.getString(0)
+                    val messages = db.rawQuery("SELECT id FROM chat_messages WHERE conversation_id = ? ORDER BY position", arrayOf(id)).use { records ->
+                        buildList {
+                            while (records.moveToNext()) {
+                                val messageId = records.getString(0)
+                                val payload = db.rawQuery("SELECT body FROM chat_message_chunks WHERE message_id = ? ORDER BY part", arrayOf(messageId)).use { chunks ->
+                                    buildString { while (chunks.moveToNext()) append(chunks.getString(0)) }
+                                }
+                                check(payload.isNotEmpty())
+                                add(decode(JSONObject(payload)))
+                            }
+                        }
+                    }
+                    add(Conversation(id, messages))
+                }
             }
         }
-        return messages
     }
+    private fun decode(item: JSONObject): ChatMessage = ChatMessage(
+        item.getString("id"), ChatRole.valueOf(item.getString("role")), item.getString("text"),
+        item.optString("provider").takeIf { it.isNotEmpty() }, item.optString("model").takeIf { it.isNotEmpty() },
+        createdAt = item.optLong("createdAt", 0L), webEvidence = ChatEvidenceJson.readWeb(item.optJSONArray("webEvidence")),
+        toolExchanges = ChatEvidenceJson.readTrace(item.optJSONArray("toolExchanges")),
+        reasoningText = item.optString("reasoningText").takeIf { it.isNotEmpty() },
+        requestedModel = item.optString("requestedModel").takeIf { it.isNotEmpty() },
+    )
+    private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
+        .put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
+        .put("webEvidence", ChatEvidenceJson.writeWeb(message.webEvidence)).put("toolExchanges", ChatEvidenceJson.writeTrace(message.toolExchanges))
+        .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")
 
-    fun loadLatestTask(): ExecutionTask? = readableDatabase.query(
-        TABLE_TASKS,
-        arrayOf(
-            COLUMN_TASK_ID,
-            COLUMN_TASK_SOURCE,
-            COLUMN_TASK_COMMAND,
-            COLUMN_TASK_STATUS,
-            COLUMN_TASK_CREATED_AT,
-            COLUMN_TASK_UPDATED_AT,
-            COLUMN_TASK_ERROR,
-        ),
-        null,
-        null,
-        null,
-        null,
-        "$COLUMN_TASK_ID DESC",
-        "1",
-    ).use { cursor ->
-        if (!cursor.moveToFirst()) return@use null
-        ExecutionTask(
-            id = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TASK_ID)),
-            source = ExecutionSource.valueOf(
-                cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_TASK_SOURCE)),
-            ),
-            command = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_TASK_COMMAND)),
-            status = TaskStatus.valueOf(
-                cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_TASK_STATUS)),
-            ),
-            createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TASK_CREATED_AT)),
-            updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TASK_UPDATED_AT)),
-            errorSummary = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_TASK_ERROR)),
-        )
+    private fun writeMessage(db: SQLiteDatabase, conversationId: String, position: Int, item: JSONObject) {
+        val id = item.getString("id")
+        db.insertOrThrow("chat_messages", null, ContentValues().apply {
+            put("id", id); put("conversation_id", conversationId); put("position", position)
+        })
+        val payload = item.toString()
+        var offset = 0
+        var part = 0
+        while (offset < payload.length) {
+            var end = minOf(offset + CHUNK_CHARACTERS, payload.length)
+            if (end < payload.length && Character.isHighSurrogate(payload[end - 1]) && Character.isLowSurrogate(payload[end])) end--
+            db.insertOrThrow("chat_message_chunks", null, ContentValues().apply {
+                put("message_id", id); put("part", part); put("body", payload.substring(offset, end))
+            })
+            offset = end; part++
+        }
     }
-
-    private fun createTaskTable(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE $TABLE_TASKS (
-                $COLUMN_TASK_ID INTEGER PRIMARY KEY AUTOINCREMENT,
-                $COLUMN_TASK_SOURCE TEXT NOT NULL,
-                $COLUMN_TASK_COMMAND TEXT NOT NULL,
-                $COLUMN_TASK_STATUS TEXT NOT NULL,
-                $COLUMN_TASK_CREATED_AT INTEGER NOT NULL,
-                $COLUMN_TASK_UPDATED_AT INTEGER NOT NULL,
-                $COLUMN_TASK_ERROR TEXT
-            )
-            """.trimIndent(),
-        )
+    fun save(conversations: List<Conversation>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("chat_message_chunks", null, null)
+            db.delete("chat_messages", null, null)
+            db.delete("conversations", null, null)
+            conversations.forEachIndexed { position, chat ->
+                db.insertOrThrow("conversations", null, ContentValues().apply {
+                    put("id", chat.id); put("position", position); put("messages", "[]")
+                })
+                chat.messages.forEachIndexed { index, message -> writeMessage(db, chat.id, index, encode(message)) }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
-
-    private companion object {
-        const val DATABASE_NAME = "bex.db"
-        const val DATABASE_VERSION = 2
-        const val TABLE_MESSAGES = "chat_messages"
-        const val TABLE_TASKS = "execution_tasks"
-        const val COLUMN_ID = "id"
-        const val COLUMN_ROLE = "role"
-        const val COLUMN_TEXT = "text"
-        const val COLUMN_CREATED_AT = "created_at"
-        const val COLUMN_TASK_ID = "id"
-        const val COLUMN_TASK_SOURCE = "source"
-        const val COLUMN_TASK_COMMAND = "request_text"
-        const val COLUMN_TASK_STATUS = "status"
-        const val COLUMN_TASK_CREATED_AT = "created_at"
-        const val COLUMN_TASK_UPDATED_AT = "updated_at"
-        const val COLUMN_TASK_ERROR = "error_summary"
-        const val ERROR_PROCESS_RESTARTED = "PROCESS_RESTARTED"
-    }
+    private companion object { const val CHUNK_CHARACTERS = 32_768 }
 }

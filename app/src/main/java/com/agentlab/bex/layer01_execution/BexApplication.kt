@@ -1,19 +1,17 @@
 package com.agentlab.bex.layer01_execution
 
 import android.app.Application
-import com.agentlab.bex.layer03_androidapi.DeviceInfoApi
-import com.agentlab.bex.layer04_agent.AgentScheduler
-import com.agentlab.bex.layer07_storage.ChatStorage
+import com.agentlab.bex.layer04_agent.AgentGateway
+import com.agentlab.bex.layer04_agent.connections.DeepSeekConnection
+import com.agentlab.bex.layer04_agent.connections.CompatibleAiConnection
+import com.agentlab.bex.layer04_agent.connections.DeepSeekWebConnection
+import com.agentlab.bex.layer07_storage.*
 
-/** One process-level composition root; UI and background entry points share this runtime. */
 class BexApplication : Application() {
-    lateinit var executionRuntime: ExecutionRuntime
+    lateinit var runtime: ExecutionRuntime
         private set
-
     override fun onCreate() {
         super.onCreate()
-        val storage = ChatStorage(this)
-        val agentScheduler = AgentScheduler(DeviceInfoApi())
-        executionRuntime = ExecutionRuntime(this, storage, agentScheduler)
+        runtime = ExecutionRuntime(AgentGateway(listOf(DeepSeekConnection(), CompatibleAiConnection()), listOf(DeepSeekWebConnection())), ChatStorage(this), AiSettingsStorage(this))
     }
 }

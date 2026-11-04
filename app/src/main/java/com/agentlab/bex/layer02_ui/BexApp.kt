@@ -1,0 +1,118 @@
+package com.agentlab.bex.layer02_ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import android.text.format.DateFormat
+import java.util.Date
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.res.stringResource
+import com.agentlab.bex.R
+import com.agentlab.bex.layer01_execution.ExecutionRuntime
+import com.agentlab.bex.layer02_ui.chat.ChatScreen
+import com.agentlab.bex.layer02_ui.settings.SettingsScreen
+import com.agentlab.bex.layer02_ui.sidebar.sidebarGreeting
+import com.agentlab.bex.layer02_ui.components.*
+import com.agentlab.bex.layer05_common.model.*
+
+@Composable
+fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean) {
+    val snapshot by runtime.state.collectAsState()
+    var drawerOpen by remember { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsSettled by remember { mutableStateOf(false) }
+    var deleteId by remember { mutableStateOf<String?>(null) }
+    var aboutOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    BexBackHandler {
+        when {
+            settingsOpen -> { settingsOpen = false; true }
+            drawerOpen -> { drawerOpen = false; true }
+            else -> false
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (!snapshot.ready) {
+            BexPanel(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().safeDrawingPadding().padding(BexStyle.xl),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    val failure = snapshot.failure
+                    if (failure == null) BexBusy() else {
+                        BexText(stringResource(failureText(failure)))
+                        BexButton(runtime::reload) { BexText(stringResource(R.string.retry)) }
+                    }
+                }
+            }
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
+                val chatInteractive = !settingsOpen && !drawerOpen
+                BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    ChatScreen(snapshot, runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
+                        runtime::selectModel, runtime::selectThinking, interactive = chatInteractive, onOpenWebPage = onOpenWebPage)
+                }
+            }
+        }
+        BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (settingsOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
+            BexDrawer(open = drawerOpen, backEnabled = !settingsOpen, onDismiss = { drawerOpen = false }) {
+                BexSidebar(
+                    recentTitle = stringResource(R.string.sidebar_recent),
+                    header = {
+                        val greeting = sidebarGreeting(active = drawerOpen && !settingsOpen)
+                        BexSidebarBrand(greeting.text, greeting.emoji, onLogoClick = { aboutOpen = true })
+                    },
+                    recent = {
+                        items(snapshot.conversations, key = { "chat:${it.id}" }, contentType = { "recent" }) { chat ->
+                            val timestamp = chat.messages.lastOrNull()?.createdAt ?: 0L
+                            val time = remember(context, timestamp) {
+                                if (timestamp > 0L) DateFormat.getTimeFormat(context).format(Date(timestamp)) else null
+                            }
+                            BexSidebarRecent(
+                                title = chat.messages.firstOrNull { it.role == ChatRole.USER }?.text
+                                    ?: stringResource(R.string.chat_new_conversation), time = time,
+                                selected = chat.id == snapshot.activeId,
+                                onClick = { if (snapshot.activeId != chat.id) runtime.select(chat.id) },
+                                onLongClick = if (snapshot.busyId == chat.id) null else {
+                                    { deleteId = chat.id }
+                                },
+                            )
+                        }
+                    },
+                    footer = {
+                        BexSidebarAction(stringResource(R.string.settings_title), R.drawable.ic_settings,
+                            { settingsOpen = true }, Modifier.weight(1f))
+                    },
+                )
+            }
+        }
+        BexPageOverlay(visible = settingsOpen, onBack = { settingsOpen = false },
+            onOpened = { settingsSettled = true }, onClosed = { settingsSettled = false }) {
+            SettingsScreen(snapshot, runtime, active = settingsOpen, onBack = { settingsOpen = false }, onOpenSource = onOpenSource, preparePages = settingsSettled)
+        }
+    }
+    if (aboutOpen) BexInfoDialog(stringResource(R.string.sidebar_about), stringResource(R.string.sidebar_about_body),
+        stringResource(R.string.close), onDismiss = { aboutOpen = false })
+    deleteId?.let { id ->
+        BexConfirm(
+            title = stringResource(R.string.delete_session_title), message = stringResource(R.string.delete_session_body),
+            confirm = stringResource(R.string.delete), cancel = stringResource(R.string.cancel),
+            onConfirm = { runtime.delete(id); deleteId = null }, onDismiss = { deleteId = null },
+        )
+    }
+}
+
+internal fun failureText(failure: ChatFailure): Int = when (failure) {
+    ChatFailure.CONFIGURATION -> R.string.error_configuration
+    ChatFailure.AUTHENTICATION -> R.string.error_authentication
+    ChatFailure.RATE_LIMIT -> R.string.error_rate_limit
+    ChatFailure.CONTEXT_LIMIT -> R.string.error_context
+    ChatFailure.REQUEST_REJECTED -> R.string.error_request_rejected
+    ChatFailure.WEB_UNAVAILABLE -> R.string.error_web_unavailable
+    ChatFailure.NETWORK -> R.string.error_network
+    ChatFailure.RESPONSE -> R.string.error_response
+    ChatFailure.STORAGE -> R.string.error_storage
+}

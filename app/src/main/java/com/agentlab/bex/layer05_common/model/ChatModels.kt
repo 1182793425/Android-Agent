@@ -1,58 +1,55 @@
 package com.agentlab.bex.layer05_common.model
 
-/** 公共数据类型：在 UI、execution、agent 和 storage 之间传递。 */
-enum class ChatRole {
-    USER,
-    AGENT,
-}
+import java.util.UUID
 
+enum class ChatRole { SYSTEM, USER, ASSISTANT }
 data class ChatMessage(
-    val id: Long,
+    val id: String = UUID.randomUUID().toString(),
     val role: ChatRole,
     val text: String,
-    val createdAt: Long,
+    val provider: String? = null,
+    val model: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val webEvidence: List<WebEvidence> = emptyList(),
+    val toolExchanges: List<ToolExchange> = emptyList(),
+    val reasoningText: String? = null,
+    val requestedModel: String? = null,
 )
-
-enum class ExecutionSource {
-    UI,
-    WORK_MANAGER,
-    NOTIFICATION,
-    EXTERNAL,
-}
-
-enum class TaskStatus {
-    PENDING,
-    RUNNING,
-    WAITING_FOR_USER,
-    SUCCEEDED,
-    FAILED,
-    CANCELLED,
-}
-
-data class ExecutionTask(
-    val id: Long,
-    val source: ExecutionSource,
-    val command: String,
-    val status: TaskStatus,
-    val createdAt: Long,
-    val updatedAt: Long,
-    val errorSummary: String?,
+data class Conversation(
+    val id: String = UUID.randomUUID().toString(),
+    val messages: List<ChatMessage> = emptyList(),
 )
+enum class UiLanguage(val tag: String) { CN("zh-CN"), EN("en") }
 
-/** UI observes this snapshot; it doesn't own or advance application state. */
-data class ExecutionSnapshot(
-    val messages: List<ChatMessage>,
-    val latestTask: ExecutionTask?,
+enum class ThinkingEffort { OFF, ON, MINIMAL, LOW, MEDIUM, HIGH, XHIGH, MAX }
+
+data class AiProvider(val id: String, val name: String)
+
+data class AiSettings(
+    val provider: String = "deepseek",
+    val model: String = "deepseek-flash",
+    val apiKey: String = "",
+    val configuredModels: List<String> = listOf(model),
+    val thinking: ThinkingEffort = ThinkingEffort.OFF,
+    val language: UiLanguage = UiLanguage.CN,
+    val profiles: List<ModelProfile> = emptyList(),
+    val selectedProfileId: String? = null,
+    val appearance: Map<String, Float> = emptyMap(),
+    val catalogs: List<ModelCatalog> = emptyList(),
+    val webSearchAndReadEnabled: Boolean = false,
 )
-
-data class DeviceInfo(
-    val manufacturer: String,
-    val model: String,
-    val androidVersion: String,
-    val apiLevel: Int,
-)
-
-sealed interface AgentReply {
-    data object Demo : AgentReply
-    data class DeviceInfoResult(val info: DeviceInfo) : AgentReply
+enum class ChatFailure { CONFIGURATION, AUTHENTICATION, RATE_LIMIT, CONTEXT_LIMIT, WEB_UNAVAILABLE, REQUEST_REJECTED, NETWORK, RESPONSE, STORAGE }
+data class ChatSnapshot(
+    val ready: Boolean = false,
+    val conversations: List<Conversation> = emptyList(),
+    val activeId: String? = null,
+    val settings: AiSettings = AiSettings(),
+    val busyId: String? = null,
+    val failure: ChatFailure? = null,
+    val failedId: String? = null,
+    val savingSettings: Boolean = false,
+    val providers: List<AiProvider> = emptyList(),
+    val inspection: ProfileInspection = ProfileInspection(),
+) {
+    val active: Conversation? get() = conversations.firstOrNull { it.id == activeId }
 }
