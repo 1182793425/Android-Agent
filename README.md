@@ -1,10 +1,254 @@
 # BEX
 
-BEX（Boundary Explorer）是一个以完成手机任务为主的 Android Agent 应用，使用 Kotlin 与 Jetpack Compose 开发。
+BEX（Boundary Explorer）是一个探索 Android 能力边界、以完成手机任务为主的 Agent 应用，使用 Kotlin 与 Jetpack Compose 开发。
 
-当前阶段使用普通应用权限，不依赖 Root 或无障碍服务。可选运行环境按需安装，不随应用预装大型 rootfs 或模型；Root 能力属于后续阶段。详见[项目目标与边界](docs/project-goals.md)。
+## 项目介绍
 
-## 当前功能
+第一阶段在普通第三方应用权限内，通过 Android 公开 API 和用户授权能力完成操作，并清楚呈现结果与系统限制。当前不依赖 Root 或无障碍服务；Root 能力属于第二阶段。
+
+## 项目原则：应用本体与可选环境分开
+
+应用安装包只包含 Agent 本体和运行它必需的内容，不预先塞入大型 Linux rootfs、模型或其他可选运行环境。需要额外环境或资源时，由用户按需选择是否下载和安装；未选择时，不在后台自动下载。下载前应说明资源用途、大小和来源，并提供查看、移除与重新安装的方式。
+
+这样用户可以先安装并使用应用本体，再自行决定是否启用需要额外下载的能力；安装包体积和额外存储占用由用户选择的功能决定。
+
+## 第一阶段目标与完成标准
+
+第一阶段不获取 root 权限，也不实现或依赖无障碍服务。目标是在这些约束下，系统梳理并实现普通 Android 应用可通过公开 API、运行时权限和用户确认完成的操作。这里的“尽可能全面”以 Android 对普通应用开放的能力为边界，不绕过系统权限或其他应用的数据隔离。
+
+完成时，应用应达到以下程度：
+
+1. **能力清单**：整理普通应用可用能力的清单，至少记录每项能力对应的 Android API、所需权限或用户确认、实现状态、适用系统版本和已知限制。
+2. **可执行的 Agent 工具**：Agent 通过显式注册的工具调用能力；工具参数经过校验，执行步骤有限制，界面能展示调用内容、授权情况、结果或失败原因。
+3. **覆盖公开能力**：按能力清单逐项实现普通应用可用的操作，包括 Android 公开 API、运行时权限、系统选择器和 Intent 等交互路径。需要用户选取内容或跳转系统界面的操作，要明确交给用户确认。
+4. **权限受控**：敏感能力默认不执行；按 Android 权限模型请求授权，授权可撤销；应用代码在工具执行前强制检查权限，不依赖模型遵守提示词。
+5. **明确能力边界**：对普通应用无法完成的操作记录系统限制和原因，不尝试绕过。Agent 不得读取其他应用私有数据或任意控制其他应用界面，也不得使用 root 或无障碍服务。命令行能力通过显式注册的 android_shell 在应用自身 UID 下执行，受 Android 应用权限和文件隔离限制。
+6. **可验证**：能力清单中的实现项有测试或真机验证记录；无法实现项有复现条件和限制说明。第一阶段能在 Android 设备上完成一次 Agent 调用公开能力的端到端演示。
+
+第一阶段完成的标准是：能力清单覆盖已调研的普通应用能力；可实现项已封装为受权限检查的 Agent 工具；系统禁止项有清楚的边界说明。
+
+## 第二阶段目标：Root 设备能力
+
+在用户拥有并控制的已 root Android 测试设备上，系统调研开发者借助 root 权限可以扩展出的手机操作与设备能力，并实现可验证的代表性功能。目标是建立尽可能完整的能力清单，而不是宣称所有 Android 设备都能执行完全相同的操作。
+
+第二阶段完成时，应达到以下程度：
+
+1. **扩展能力清单**：对每项能力记录是否需要 root、是否需要无障碍服务、使用的接口或执行方式、适用 Android 版本、Root 管理器和设备差异、风险及验证结果。
+2. **受控的特权桥接**：通过明确注册的特权工具调用 root 能力；模型不能直接拼接或执行任意 Shell 命令。参数需校验，高风险或不可逆操作需用户确认，并记录命令类别、授权和结果。
+3. **实现并验证可行项**：按清单逐项实现 root 新增的设备能力；对设备或系统不支持、需要其他前提或风险不可接受的项目，记录原因和替代方案。
+4. **比较权限路径**：与第一阶段能力对照，标明哪些能力由公开 API、用户授权、无障碍或 root 提供；第二阶段重点验证 root 带来的增量，不默认把无障碍与 root 混为同一种授权。
+5. **可恢复和可回归**：对会修改系统状态的功能提供撤销或恢复方案；在已 root 测试设备上记录操作步骤、系统版本和验证结果。
+
+第二阶段仍以用户控制的测试设备为范围。能力清单应区分“root 后可实现”“设备或系统相关”“仍不可行”三类，不绕过用户确认，也不把模型输出直接传给 root Shell。
+
+## 学习资料与项目致谢
+
+### 官方资料
+
+- [Android Developers](https://developer.android.com/)：权限、公开 API、Intent、存储与系统行为。
+- [Kotlin 编码约定](https://kotlinlang.org/docs/coding-conventions.html)：命名与文件组织。
+- [Gradle User Manual](https://docs.gradle.org/current/userguide/userguide.html)：构建和 Wrapper。
+
+### 项目参考与素材
+
+参考 [Eta](https://github.com/Mangi-11/Eta) 的 Android Agent、对话渲染、工具运行时和导航生命周期，以及 [Mika](https://github.com/wangzan101/mika) 的任务与交互设计。BEX 应用实现独立编写，未引入它们的 UI 框架。Eta 使用 PolyForm Noncommercial 1.0.0，Mika 使用 Apache 2.0。
+
+使用的 Eta 模型 Logo 保留[素材来源及文件清单](assets/licenses/eta-model-logos-NOTICE.md)与[随附许可](assets/licenses/eta-model-logos-LICENSE.txt)。其他素材许可记录在 `assets/licenses/`。
+
+## 构建环境版本要求
+
+### 固定版本与下载来源
+
+| 组件 | 仓库配置 | 配置位置 |
+| --- | --- | --- |
+| JDK / JVM 目标 | 17 | `app/build.gradle.kts` |
+| Android Gradle Plugin | 9.5.0 | `build.gradle.kts` |
+| Gradle Wrapper | 9.6.0 | `gradle/wrapper/gradle-wrapper.properties` |
+| Android SDK | compileSdk / targetSdk 36，minSdk 26 | `app/build.gradle.kts` |
+| Build Tools | 36.0.0 | `app/build.gradle.kts` |
+
+Windows 可使用 [Temurin JDK 17 ZIP](https://adoptium.net/temurin/releases/?arch=x64&os=windows&pkg=zip&version=17) 与 [Android CLI](https://developer.android.com/tools/agents/android-cli/download)。设置 `JAVA_HOME`、`ANDROID_HOME`，将 JDK 的 `bin` 和 SDK 的 `platform-tools` 加入 `Path`。
+
+安装 SDK 组件：
+
+```powershell
+android sdk install platforms/android-36 build-tools/36.0.0 platform-tools
+```
+
+仓库已有 Wrapper，不需要重新运行 `gradle init` 或自行安装其他 Gradle 版本。可双击根目录 `check-environment.bat` 检查环境。
+
+### 版本锁定与 Gradle Wrapper
+
+- `build.gradle.kts` 固定 AGP，`gradle/wrapper/gradle-wrapper.properties` 固定 Gradle。
+- `app/build.gradle.kts` 固定 SDK、Build Tools 与 JVM 编译目标；使用 AGP 内置 Kotlin。
+- Wrapper 自动下载仓库指定的 Gradle，无需另外安装。
+
+## 编译
+
+在仓库根目录执行。PowerShell：
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
+
+CMD：
+
+```cmd
+gradlew.bat :app:assembleDebug
+```
+
+APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。仅检查 Kotlin 编译及 UI 样式时使用：
+
+```powershell
+.\gradlew.bat :app:compileDebugKotlin --offline --console=plain
+```
+
+离线构建要求依赖已缓存；缺少依赖时先联网完成一次构建。`.gradle/`、`.kotlin/`、`build/` 和 `app/build/` 为生成目录，不手动维护或提交。
+
+## Windows USB 在线调试
+
+以下操作由开发者手动执行；AI 执行范围见 [AGENTS.md](AGENTS.md#编译与实机验证)。
+
+### 手机准备
+
+1. 在手机“设置 → 关于手机”中连续点击“版本号”，开启开发者选项。不同品牌的菜单名称和位置可能略有差异。
+2. 在开发者选项中开启“USB 调试”。
+3. 用支持数据传输的 USB 线连接电脑并解锁手机；如果手机询问 USB 用途，选择文件传输。
+4. 手机上出现“允许 USB 调试”提示时，核对电脑 RSA 指纹并点“允许”。
+
+### 检查连接
+
+重新打开 CMD，在仓库目录运行：
+
+```cmd
+adb --version
+adb devices -l
+```
+或者直接运行：
+
+```cmd
+adb --version && adb devices -l
+```
+
+设备状态应显示为 `device`。若显示 `unauthorized`，解锁手机并接受授权提示；若列表为空，检查数据线、USB 调试开关以及 Windows 手机 USB 驱动。
+
+### 构建、安装并启动 BEX
+
+也可以直接双击仓库根目录的 `build-install-run.bat`，或在仓库根目录的 PowerShell 中执行：
+
+```powershell
+.\build-install-run.bat
+```
+
+脚本自动切换到项目根目录，依次执行 Debug 构建、ADB 覆盖安装和启动 BEX；任一步失败都会停止后续操作，最后保留窗口供查看结果。运行前需连接手机、开启 USB 调试并完成授权，且 `adb devices -l` 中的设备状态应为 `device`。此脚本由开发者手动运行，AI 不会因脚本存在而自动执行实机操作。
+
+确认设备状态为 `device` 后，在仓库根目录运行：
+
+```cmd
+gradlew.bat :app:assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb shell am start -n com.agentlab.bex/.layer01_execution.MainActivity
+```
+或者直接运行：
+
+```cmd
+gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app-debug.apk && adb shell am start -n com.agentlab.bex/.layer01_execution.MainActivity
+```
+
+## 官方兼容资料
+
+- [AGP 版本与兼容要求](https://developer.android.com/build/releases/about-agp)
+- [AGP 内置 Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin)
+- [SDK 环境变量](https://developer.android.com/tools/variables)
+- [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html)
+
+## 项目目录结构
+
+```text
+.
+├─ app/
+│  ├─ build.gradle.kts               应用标识、SDK 与构建配置
+│  └─ src/main/
+│     ├─ AndroidManifest.xml         组件、入口、图标与权限
+│     ├─ java/com/agentlab/bex/
+│     │  ├─ layer01_execution/       应用装配、调度与状态发布
+│     │  ├─ layer02_ui/              聊天、设置与通用组件
+│     │  ├─ layer03_agent/           Agent Loop、对话协议与提示
+│     │  ├─ layer04_agent_tools/     能力定义、注册、配置与执行
+│     │  ├─ layer05_androidapi/      Android 系统 API 封装
+│     │  ├─ layer06_common/          公共模型、解析与网络封装
+│     │  └─ layer07_storage/         SQLite 与加密设置
+│     ├─ language/                   cn.xml / en.xml 文案唯一源
+│     └─ res/                        图片、主题、颜色和尺寸
+├─ assets/                           品牌、架构图和素材许可
+├─ docs/ui-navigation-review.md      历史导航复核记录
+├─ gradle/wrapper/                   Gradle Wrapper 配置
+├─ build.gradle.kts                  根构建插件版本
+├─ settings.gradle.kts               模块清单和仓库配置
+├─ gradle.properties                 Gradle 全局选项
+├─ gradlew.bat、gradlew              Wrapper 启动脚本
+├─ check-environment.bat             Windows 环境检查
+├─ build-install-run.bat             开发者手动构建、安装和启动
+├─ AGENTS.md                         AI 开发规范
+└─ README.md                         唯一 README，集中维护项目说明
+```
+
+`.gradle/`、`.kotlin/`、`build/` 和 `app/build/` 是生成目录，不手动维护或提交；`.git/` 由 Git 管理。
+
+### 主要代码入口
+
+- `layer01_execution/BexApplication.kt` 组装运行时；`MainActivity.kt` 托管 Compose、语言与显示模式；`ExecutionRuntime.kt` 协调对话、设置及持久化。
+- `layer02_ui/BexApp.kt` 管理聊天、侧栏和设置层级；`chat/` 拆分输入、时间线、工具状态与 Markdown；`settings/` 管理连接、能力、技能和外观。
+- `layer03_agent/AgentGateway.kt` 运行工具循环；`connections/` 按协议适配；`prompt/` 集中管理系统提示。
+- `layer04_agent_tools/AgentTool.kt` 定义能力契约；`ToolRegistry.kt` 管理调用生命周期；`CapabilityCatalog.kt` 将配置转换为能力对象。
+- `layer07_storage/ChatStorage.kt` 保存会话；`AiSettingsStorage.kt` 保存加密配置。资源和构建配置职责见上表。
+
+## Android 代码风格与目录约定
+
+- 执行层是应用命令入口，UI 只提交操作和观察状态；Android API 由封装层提供，Agent 经工具契约调用能力，存储层统一访问数据库。
+- 公共层只放真正共用的数据类型、方法和外部库封装；单项能力的辅助逻辑留在自己的 `src/`，避免泛称工具类堆放业务逻辑。
+- 包名小写并与目录一致；类、对象与文件使用表达职责的大驼峰名称，函数和属性用小驼峰，常量用大写下划线；源码注释使用中文。
+- Activity 不持有长期任务状态；网络、文件、解析和耗时计算离开主线程。权限拒绝、系统不支持、用户取消与真正错误分别处理，不伪报成功。
+- 文案仅维护 `app/src/main/language/cn.xml` 与 `en.xml`，构建时校验键名、类型和数组长度，并生成 Android 资源到 `app/build/generated/bexLanguages/res/`；生成文件不编辑、不提交。
+
+## 当前架构思路
+
+编号表示职责顺序，不代表可以任意跨层调用；语言与视觉资源位于 Java 源码之外。
+
+| 目录 | 职责 |
+| --- | --- |
+| `layer01_execution/` | 应用组装、任务调度与状态发布 |
+| `layer02_ui/` | 聊天、设置与通用组件 |
+| `layer03_agent/` | Agent Loop、对话协议与系统提示 |
+| `layer04_agent_tools/` | MCP、函数调用、Skill 的注册、执行与进度管理 |
+| `layer05_androidapi/` | Android 系统能力封装 |
+| `layer06_common/` | 公共模型、Markdown 解析与网络封装 |
+| `layer07_storage/` | SQLite 会话与加密设置存储 |
+
+![BEX 七层架构与调用路径](assets/architecture/bex-architecture.svg)
+
+- `BexApplication` 组装协议适配器、工具、存储与进程级 `ExecutionRuntime`。UI 只提交操作和观察状态，不直接访问模型、系统 API 或数据库。
+- `AgentGateway` 按对话协议选择适配器，通过 `ToolRegistry` 发现和调用本轮能力；Loop 不判断具体厂商、工具类型或用户配置。
+- 工具实现放 `layer04_agent_tools/capabilities/`；Android 系统操作委托 `layer05_androidapi/`。单项能力的辅助逻辑留在其 `src/`，真正共用的模型和封装放公共层。
+- 数据库访问集中在存储层，由执行层协调；其他层通过接口调用，不自行持有数据库连接。
+
+### 任务入口与状态职责
+
+任务由执行层推进，Activity 只托管 UI。UI、未来的 Worker、通知等入口应提交统一命令；任务来源、状态、时间及失败摘要应持久化，Activity 重建后从执行状态恢复。当前尚未实现完整命令体系和持久任务队列，不能将进程内运行时视为跨进程重启的可靠调度。可靠后台工作应交给 [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent)，仅确需精确时刻触发用户可见功能时使用[精确闹钟](https://developer.android.com/develop/background-work/services/alarms)。
+
+### 后续待落实的架构要求
+
+这些是设计目标，不作为当前已完成能力展示：
+
+- 建立并验证完整的 Android 能力清单，记录权限、适用版本、系统限制与结果。
+- 补齐统一执行命令类型、任务来源与完整任务状态持久化。
+- Worker、通知等入口应向同一执行层提交命令，不通过启动 UI 执行后台任务；当前仅接入 UI 入口。
+- 跨进程重启的可靠后台调度需要交由 WorkManager 等系统机制；当前进程内运行时不等于持久任务队列。
+- Root 能力仍按第二阶段目标独立推进，不把应用 UID Shell 当作特权执行。
+
+## AI 连接与会话管理：当前实现现状
+
+### 当前功能
 
 | 功能 | 支持范围 |
 | --- | --- |
@@ -18,7 +262,7 @@ BEX（Boundary Explorer）是一个以完成手机任务为主的 Android Agent 
 
 MCP 当前不支持 stdio、OAuth 或旧版 SSE 传输；技能当前为文本步骤，不安装脚本包。完整回答才会保存，停止或断流后可重试未完成的一轮。
 
-## 开始使用
+### 开始使用
 
 1. 在“设置 → 模型 → 模型管理”添加连接：填写名称、选择提供商、输入 API Key，测试并保存。协议、地址等选项在“高级设置”中。
 2. 在聊天输入区选择连接和模型，发送任务。
@@ -27,47 +271,368 @@ MCP 当前不支持 stdio、OAuth 或旧版 SSE 传输；技能当前为文本�
 
 会话保存在本机 SQLite，连接凭据通过 Android Keystore 加密保存。能力开关从下一轮对话生效。
 
-## 构建
+### 一轮对话
 
-环境：JDK 17、Android SDK API 36、Build Tools 36.0.0；仓库锁定 AGP 9.5.0、Gradle 9.6.0。应用最低支持 Android 8.0（API 26）。
+1. 执行层保存用户消息，冻结本轮模型和能力配置。
+2. Agent 注册可用工具并生成系统前置提示，向所选协议发送请求。
+3. 接收流式文本；工具参数完整且结束状态通过校验后，才执行工具。
+4. 将工具结果回传模型，继续生成，最多 6 组工具交换、12 次工具调用。
+5. 完整回答通过校验后保存；停止或断流不保存未完成回答，保留用户消息供重试，不自动重试有副作用的调用。
 
-在仓库根目录执行：
+模型适配按协议划分，厂商预设仅提供默认配置。详见[对话协议说明](#对话协议适配)。
 
-```powershell
-.\gradlew.bat :app:assembleDebug
+### 执行状态
+
+`ExecutionRuntime.state` 发布低频 `ChatSnapshot`；`liveState` 独立发布流式消息和执行状态，仅由 `ChatTimeline` 订阅，避免 token 和心跳驱动设置页、侧栏与输入区重组。
+
+三类工具共用 `ToolExecutionStatus`，记录调用身份、显示名称、阶段、工作量和耗时，不携带原始参数、命令、认证头或工具输出。注册表管理开始、运行、释放资源及各类终态；长调用每秒更新耗时，阶段内进度按 100 毫秒限频，结束后拒绝迟到进度。
+
+未知总量只显示阶段、耗时或真实已处理字符/字节；已知总量才显示百分比。MCP 按请求的 `progressToken` 接收递增远端进度。能力接入和生命周期见[工具层说明](#agent-能力接入)。
+
+### 对话渲染与性能策略
+
+- `ChatScreen` 组装页面，`ChatTimeline` 管理消息列表，`ToolActivity` 显示过程，`chat/markdown/` 渲染正文。AI 正文无外框，用户消息保留气泡。
+- Markdown 在后台串行消费最新目标，流式追加仅解析未完成尾块，复用完成块及终态解析会话。历史文档缓存上限为 16 份、约 100 万字符，超大单篇不进入共享缓存。
+- 模型分片在构造累计字符串前限频，Messages 的文字、思考与签名用缓冲区聚合；聊天和 MCP 共用分块 SSE 读取器。
+- 列表按真实排版增长跟随底部，用户上翻时暂停；只有活动工具有心跳，历史节点不持续计时。会话删除后释放草稿与滚动缓存。
+
+Markdown 支持常用段落、标题、列表、引用、代码、简单表格及行内格式；不宣称完整 GFM，不执行 HTML、脚本或自动加载远程图片，复杂嵌套和公式不做专门排版。以上为源码策略，没有真机采样时不报告性能改善结论。
+
+### 系统提示
+
+`layer03_agent/prompt/AgentPromptBuilder.kt` 将稳定规则与本轮模型、日期和时区分开，不在前缀写每秒变化的精确时间戳。只按任务做必要的有界检查，不假设 Root、ADB、GUI 或浏览器登录状态。
+
+手机 Agent 优先完成任务，默认结果优先、一至三句。界面负责进度，模型说明实际结果；部分完成、失败和未核实项必须明确，用户要求完整内容时不机械截断。前置提示不额外发起独立模型请求。
+
+渲染与提示设计参考了本机 Eta 的 `ChatMessageItem`、`StreamingMarkdownState`、`AgentToolActivity` 和 `AgentPromptBuilder`；在 BEX 中独立实现，未复制应用源码或引入其 UI 框架。
+
+### 数据保存
+
+- SQLite 保存会话、网页证据、规范工具交换及安全的工具终态。消息按 32768 字符分块，避开 UTF-16 代理对边界；数据库 v2 迁移在事务中完成。
+- 凭据和配置使用 Android Keystore / AES-GCM 加密保存。流式草稿不落库，协议私有续接对象仅在本轮内存使用。
+- 显示模式随配置保存，并在同一提交中缓存非敏感的主题枚举，供首次 Compose 绘制前读取；启动读取不解密模型凭据。旧设置缺少模式时默认跟随系统。
+- 失败或取消的本轮工具状态保留在内存；完整回答的终态随消息保存，旧消息缺少状态字段时按空列表读取。
+- 技能变更与 UI 设置共用设置锁和加密存储。表单保存合并并发新增/删除，避免旧列表覆盖新技能或恢复已删项。
+- 文案唯一源为 `app/src/main/language/cn.xml` 与 `en.xml`，构建时校验并生成资源；语言切换不翻译历史或更改系统语言。
+
+### 连接与模型诊断
+
+连接与模型分离：连接保存独立名称、凭据及目录，`ModelProfile.model` 仅记录上次使用或首次测试模型。聊天按连接 ID 与模型 ID 共同定位，不根据模型名改写连接名称。文件、文件夹入口目前为占位，不读取或上传内容。
+
+测试由用户主动触发，可能产生小额费用，不写入聊天。完整目录及逐模型生成、思考能力、强度和检测时间按连接指纹加密缓存；缺少证据保持未知，不把请求成功视为支持思考。编辑名称和图标不使测试失效；修改地址、密钥、协议、思考参数格式或适用 API 版本使旧结果失效。异步结果绑定草稿令牌、连接和模型，不能覆盖新草稿或后来切换的模型。已检测模型复用缓存，未检测模型按既有明确能力检测流程探测。
+
+### 会话与配置边界
+
+当前全局只运行一个对话任务；发送中可切换或新建会话，回复仍绑定发起会话，禁止删除正在执行的会话。进程退出会中断请求，重启后由用户重试。模型切换保留规范历史和顺序，不保证模型能力或上下文窗口相同；超限明确失败，不静默裁剪历史。API Key 不进入日志、聊天或错误正文，应用禁用备份，聊天数据库属于普通应用私有数据。
+
+外观只覆盖公共模型允许的有限 token，默认值仍来自资源；草稿不即时广播全局，保存成功后再发布，失败保留原值。恢复外观默认不影响语言、连接或聊天；旧版单密钥配置迁移为独立连接并保留聊天。
+
+### 对话协议适配
+
+#### 调用路径
+
+UI → ExecutionRuntime → AgentGateway → 按 ConversationProtocol 注册的 AiConnection → API。
+
+适配层按协议划分，厂商只属于连接配置。比如 DeepSeek 与某个自建 OpenAI 兼容服务可以共用 ChatCompletionsConnection，使用不同地址和密钥；同一服务的不同 API 可以保存为使用不同协议的连接。
+
+#### 协议实现
+
+| 配置协议 | 实现类 | 默认生成路径 | 工具交换格式 |
+| --- | --- | --- | --- |
+| OpenAI Chat Completions | ChatCompletionsConnection | /chat/completions | tool_calls / tool 消息 |
+| OpenAI Responses | ResponsesConnection | /responses | function_call / function_call_output |
+| Anthropic Messages | MessagesConnection | /messages | tool_use / tool_result 内容块 |
+
+路径追加到用户配置的 API 根地址。通常地址包含 /v1；也接受完整生成端点，ConnectionValidation 统一去除已知生成路径再拼接目标路径。禁止重定向转发凭据。
+
+ProviderPresets 只保存厂商的默认地址、协议和可选思考参数格式，不包含厂商请求实现。AiConnection 的注册键是 protocol，不是 providerId。AgentGateway 的聊天和连接测试均按该键选择实现，不根据模型名称推断协议，也不静默回退协议。
+
+#### 配置与界面
+
+连接编辑页可以选择厂商预设、独立选择对话协议、修改地址、填写密钥和可选测试模型 ID。Chat Completions 可单独选择思考参数扩展格式；Messages 可填写 anthropic-version，默认使用 2023-06-01 与 x-api-key。
+
+模型目录按连接的协议请求。服务未提供模型目录接口时，可手动填写测试模型 ID；此时目录端点明确拒绝不会阻止生成测试。聊天输入区仍以连接和模型共同定位，配置中的 model 表示上次使用或测试模型。
+
+协议、地址、密钥和思考参数格式变更会使旧检测结果失效；目录指纹包含协议及适用 API 版本。旧连接缺少协议字段时保留为 Chat Completions，并迁移对应目录指纹。配置与密钥继续通过 Android Keystore 加密保存。
+
+#### 工具与推理续接
+
+统一使用 ToolCall、ToolResult、ToolExchange 和 WebEvidence。Agent Loop 从工具注册表获取能力，执行轮数和调用次数有上限，协议适配器只负责格式转换。
+
+Responses 使用 store=false，当前轮续接完整 output 及加密推理项。Messages 当前轮续接完整 content 块，以保留工具调用和推理签名。AiReply.continuation → 当前轮 ToolExchange.continuation 仅存在于执行内存；最终消息清除此字段，数据库序列化不保存它。切换协议或模型时只重新编码规范文本和已有证据，不注入其他协议私有对象。
+
+Chat Completions 的思考扩展由 ReasoningDialect 控制。DeepSeek 格式的 reasoning_content 回传属于该协议扩展，不是单独的厂商适配器。三种协议的流式事件由 connections/streaming/ 下的聚合器处理，AiRequest.onProgress 上报当前请求累计文本与思考，AiReply 仍表示通过协议校验的完整结果。
+
+Chat Completions 按 index 聚合 tool_calls，接收 [DONE] 后校验 finish_reason；Responses 展示文本增量，以 response.completed 中的完整 output 保留函数参数与加密推理项；Messages 按内容块聚合文本、思考、签名和工具 JSON，在 message_stop 后校验 stop_reason。未完整结束的响应不会执行工具。
+
+ExecutionRuntime 使用合并通道按约 40 毫秒将快照发布到所属会话的临时输出，不积压 token 事件。正常结束后用同一消息 ID 替换为正式回答并保存；停止、断流或错误清除临时输出，保留用户消息供重试，不保存或重新发送不完整回答。传输取消立即关闭 HTTP 连接，不自动降级或重试。
+
+AgentProgress 同时承载本轮阶段和累计 ToolExecutionStatus 列表，Loop 仅转发工具注册表的统一状态，不识别具体能力。执行层以独立 liveState 向聊天时间线发布高频文字和工具状态，不驱动设置页和输入区刷新。完整回答的安全工具终态通过 ChatMessage.toolExecutions 保存，不进入模型请求或协议续接对象。
+
+系统前置提示统一由 prompt/AgentPromptBuilder 生成，稳定规则与本轮模型、日期/时区分开；要求只按任务做有界检查、根据实际工具结果判断是否成功，不假设本项目没有的 Root/GUI 等能力，也不重复用正文播报界面已有的工具进度。
+
+#### 范围与限制
+
+当前支持文本、多轮历史、自定义工具调用和三种协议的 SSE 流式对话，检测请求可使用非流式响应。Messages 思考参数使用 adaptive，是否支持由当前模型检测结果决定。未实现多模态、原生托管工具、全部厂商扩展或所有思考模式。截断、不完整响应、非法工具调用和空最终响应明确失败，不静默裁剪对话历史。
+
+协议新增时，在 connections/ 中实现 AiConnection 并按唯一 protocol 注册；若只是已支持协议的新服务，添加预设或配置连接即可。
+
+#### 官方依据
+
+- [OpenAI 流式输出](https://developers.openai.com/api/docs/guides/streaming-responses)
+- [Anthropic 流式消息](https://platform.claude.com/docs/en/build-with-claude/streaming)
+
+- [OpenAI 函数调用](https://developers.openai.com/api/docs/guides/function-calling)
+- [OpenAI 推理与无状态续接](https://developers.openai.com/api/docs/guides/reasoning)
+- [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)
+- [Anthropic API 版本](https://platform.claude.com/docs/en/api/versioning)
+- [Anthropic 认证](https://platform.claude.com/docs/en/api/overview)
+
+### Agent 能力接入
+
+三个能力类型接口放 types/，具体能力统一放 capabilities/，辅助实现放各能力内部的 src/。
+
+```text
+layer04_agent_tools/
+├─ AgentTool.kt                 统一契约、工具描述与调用上下文
+├─ ToolRegistry.kt              注册、发现与调用分发
+├─ ToolExecutionReporter.kt     单次调用状态、进度限频和终态收口
+├─ CapabilityCatalog.kt         用户配置校验与能力对象创建
+├─ types/                      能力类型
+│  ├─ McpTool.kt
+│  ├─ FunctionCallTool.kt
+│  └─ SkillTool.kt
+└─ capabilities/               能力目录
+   ├─ commandline/
+   │  └─ CommandLine.kt        安卓本机命令行，系统执行委托给 CommandLineApi
+   ├─ skillmanagement/          内建技能创建与删除函数
+   │  ├─ SkillManagement.kt
+   │  └─ src/                   执行层实现的技能存储接口
+   ├─ mcpservice/               远端 MCP 服务
+   │  ├─ McpService.kt
+   │  └─ src/                   Streamable HTTP 协议适配
+   ├─ skill/
+   │  └─ Skill.kt               用户文本技能
+   └─ websearch/
+      ├─ WebSearch.kt           实现 FunctionCallTool 的能力入口
+      └─ src/                   厂商适配、参数校验等辅助实现
 ```
 
-APK：`app/build/outputs/apk/debug/app-debug.apk`。环境安装、离线编译与 USB 调试见[构建指南](docs/build.md)。
+每个能力通过 id 注册，discover(settings) 声明当前配置下可用的操作，execute(call, context) 返回 String。三类接口使用同一套方法，Agent Loop 无需按类型编写分支。
 
-## 源码架构
+每个具体能力必须实现 `executionDescriptor(call)`，返回公共层的 ToolExecutionDescriptor；分类由三个类型接口的 type 固定。执行过程通过 `context.reportProgress(ToolProgress(...))` 上报真实阶段、已完成工作量、可选总量与单位。工具结果仍以字符串返回模型，状态通过 ToolRegistry 的 onStatus 回调向上层发布，不能直接访问 UI。
 
-源码位于 `app/src/main/java/com/agentlab/bex/`，按七层组织：
+```kotlin
+override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(ToolDisplayKind.OTHER, "工具名称")
 
-| 目录 | 职责 |
-| --- | --- |
-| `layer01_execution/` | 应用组装、任务调度与状态发布 |
-| `layer02_ui/` | 聊天、设置与通用组件 |
-| `layer03_agent/` | Agent Loop、对话协议与系统提示 |
-| `layer04_agent_tools/` | MCP、函数调用、Skill 的注册、执行与进度管理 |
-| `layer05_androidapi/` | Android 系统能力封装 |
-| `layer06_common/` | 公共模型、Markdown 解析与网络封装 |
-| `layer07_storage/` | SQLite 会话与加密设置存储 |
+override suspend fun execute(call: ToolCall, context: ToolContext): String {
+    context.reportProgress(ToolProgress(ToolProgressStep.VALIDATING))
+    // 校验参数，再在实际阶段变化时上报；未知总量时不填写 total。
+    context.reportProgress(ToolProgress(ToolProgressStep.EXECUTING))
+    return "执行结果"
+}
+```
 
-文案源在 `app/src/main/language/`，图片与视觉资源在 `app/src/main/res/`，不占源码层级。
+ToolRegistry 统一管理开始、运行、释放、成功、失败、超时、取消和缓存命中。执行中的耗时每秒更新一次，同阶段高频进度最多每 100 毫秒发布一次；终态立即发布且只发布一次。ToolContext 释放后丢弃迟到进度，不上报命令原文、请求参数、认证头或原始工具结果。失败与超时结果不缓存，不能把返回错误 JSON 的调用标为成功。
 
-![BEX 七层架构与调用路径](assets/architecture/bex-architecture.svg)
+网页读取上报已读取字符数，Shell 上报已收集输出字节数，两者不知道总量时不显示百分比。MCP tools/call 附带唯一 progressToken，将匹配令牌且递增的 notifications/progress 转成同一个 ToolProgress；未收到远端进度时仍有连接、执行、清理阶段及耗时。完整回答保存安全的工具终态记录；实时心跳不写数据库。
 
-## 开发文档
+WebSearch 一次提供 web_search 和 web_fetch 两个操作，厂商选择和实现细节留在能力内部。来源证据通过调用上下文记录，不改变 execute 的字符串返回值。
 
-- [项目目标与边界](docs/project-goals.md)：阶段目标、完成标准与待实现事项。
-- [架构与运行流程](docs/architecture.md)：层间职责、执行状态、流式渲染与数据保存。
-- [界面设计规范](docs/ui-guidelines.md)：统一组件、表单、导航和性能要求。
-- [工具接入说明](app/src/main/java/com/agentlab/bex/layer04_agent_tools/README.md)：三类接口、进度上报、超时与资源释放。
-- [对话协议说明](app/src/main/java/com/agentlab/bex/layer03_agent/protocol/README.md)：协议适配、流式事件和工具续接。
-- [开发与 AI 协作规范](AGENTS.md)：代码约定、文档维护和验证范围。
+新增能力遵循同样结构：capabilities/能力名/入口类.kt + capabilities/能力名/src/辅助文件。源码注释使用中文。完整规范见 [AGENTS.md](AGENTS.md)。
 
-## 致谢与素材
+CommandLine 实现 FunctionCallTool，暴露 android_shell；参数校验放在能力入口，系统进程执行放在 layer05_androidapi/CommandLineApi。此能力可能修改文件，禁止缓存结果。
 
-参考 [Eta](https://github.com/Mangi-11/Eta) 的 Android Agent、对话渲染和工具运行时设计，以及 [Mika](https://github.com/wangzan101/mika) 的任务与交互设计；BEX 应用实现独立编写，未引入它们的 UI 框架。Eta 使用 PolyForm Noncommercial 1.0.0，Mika 使用 Apache 2.0。
+#### 超时与资源释放
 
-使用的 Eta 模型 Logo 保留[来源说明](assets/licenses/eta-model-logos-NOTICE.md)与[随附许可](assets/licenses/eta-model-logos-LICENSE.txt)。其他素材许可记录在 `assets/licenses/`。
+三个类型接口共用以下生命周期方法：
+
+- `timeoutMillis(call)`：设置执行总时限，默认 30 秒；WebSearch 为 60 秒，CommandLine 为命令超时加 1 秒。
+- `onTimeout(call, context): String`：本次调用超时后处理，默认返回 TOOL_TIMEOUT JSON 字符串。
+- `release(call, context)`：每次真实调用结束后清理附加资源，成功、失败、超时和取消都会执行。
+- `cleanupTimeoutMillis`：超时处理和附加清理各自的时限，默认 5 秒。
+
+资源获取后立即用 `context.registerResource { ... }` 登记关闭动作。正常执行可提前关闭返回的句柄，注册表最终还会逆序清理，关闭动作不会重复执行。资源属于本次调用，不存到能力单例中，避免影响其他会话。
+
+阻塞网络请求通过 `context.blockingIo` 执行，并登记连接的关闭动作；取消时实际断开连接。协程不能强制杀死任意阻塞线程，底层实现必须支持关闭和取消。超时或取消之后不再接收迟到结果或网页证据。用户取消继续向上传播，不伪装成工具超时。
+
+缓存命中不触发执行和清理，超时结果与清理失败结果不缓存。释放失败的返回值保留 execution_result，不能自动重试可能已经产生副作用的操作。
+
+能力管理使用 CapabilityConfig 保存三类自定义项，CapabilityCatalog 根据本轮设置生成对象。分类开关与单项开关共同决定发现结果。WebSearch 由配置目录创建并使用独立密钥、可配置时限；MCP 工具目录由用户同步并保存，聊天发现阶段只读本地目录。
+
+#### 网页搜索与读取
+
+网页服务使用独立 `WebSearchConfig`，当前仅适配 DeepSeek，不随聊天模型切换；旧配置迁移已有 DeepSeek 凭据。启停仅由聊天输入区的“网页搜索”按钮控制，缺少密钥或函数调用分类关闭时明确提示不可用，能力管理页仅配置服务。按钮 busy 只锁定自身点击，开关在本机保存并从下一轮生效。
+
+`web_search` / `web_fetch` 使用官方独立接口，不依赖 Responses 原生托管工具。密钥不传给目标网页或重定向地址；每次搜索最多 5 条结果，API 响应最多读取 200 万字符，单页正文最多 16000 字符、每条摘要最多 2500 字符，截取明确标注。只限制新取得的外部资料，不静默裁剪用户历史。仅可安全复用的同轮只读结果允许缓存，失败不缓存。
+
+网页来源仅展示实际工具证据，失败或无结果不伪造来源；链接仅在用户点击后交给系统浏览器，浮层关闭后保留底层页面。搜索与读取可能产生 DeepSeek 费用，普通连接测试和思考检测不调用网页接口。依据：[搜索与抓取](https://api-docs.deepseek.com/zh-cn/guides/search/)、[工具调用](https://api-docs.deepseek.com/zh-cn/guides/tool_calls/)、[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)。
+
+#### 内建技能管理
+
+函数调用由开发者编写并注册，用户不再通过配置创建 HTTP 函数。SkillManagement 实现 FunctionCallTool，默认发现 create_skill 与 delete_skill，分别受默认开启的 skillCreationEnabled、skillDeletionEnabled 控制，并服从函数调用总开关。
+
+create_skill 接收名称、说明、Markdown 正文及可选调用名，delete_skill 接收 ID、调用名或唯一名称。持久化通过 SkillRepository 回调到 ExecutionRuntime，在设置锁内更新同一份用户技能列表，沿用加密存储。创建重试幂等，删除仅限用户技能；工具不缓存写结果，成功结果明确从下一轮对话生效。
+
+## 全局界面设计规范
+
+本规范适用于所有页面、编辑器和弹层。
+
+### 统一视觉
+
+- 使用 Compose Foundation、UI、Animation 与项目通用组件，不引入 Material 组件库。
+- 尺寸、字号、间距、边框与固定宽高只引用 `dimens.xml` 的有限规格，经 `BexStyle` / `BexTheme` 读取；禁止裸 dp/sp、局部字重和为单页随意扩充规格。新增规格须由开发者明确要求。
+- 所有文字统一 `BexTheme.defaultWeight`；层次用既有字号、颜色和留白表达。颜色支持深浅色，用户文案集中在 `language/`。
+- “设置 → 外观参数 → 显示模式”提供跟随系统、明亮、暗黑，选择即保存并应用；恢复默认同时回到跟随系统。`BexDisplayMode` 只切换应用资源配置，颜色继续来自 `values/bex_colors.xml` 与 `values-night/bex_colors.xml`，不在页面另建调色板或修改系统设置；切换不重建 Activity、丢弃草稿或更改连接。系统栏图标同步明暗，Android 12 以上通过应用级夜间模式同步下次系统启动屏，较旧系统启动窗口仍跟随系统。参见 [Android 深色主题](https://developer.android.com/develop/ui/views/theming/darktheme)。
+- 外框使用 `BexShapes` 的统一半径；内层 active 半径由外框半径减去内缩推导，不能另设圆角。圆形、胶囊和贴边形状使用命名入口。
+- 动画时长、曲线和透明度经 `BexMotion` 成对管理，不在业务页面创建局部动画参数；退出内容保留到过渡真正 idle，支持中途反向。
+- 模型 Logo 保留原色，以居中 Crop 铺满裁剪区域；展示偏好保存稳定 logoKey，不保存资源整数 ID，不影响连接指纹。
+- 欢迎语不使用 Emoji，空白对话在文字上方居中显示软件 Logo。启动窗口和加载页均显示居中 Logo，并匹配深浅色背景；启动 Logo 只播放一次轻微缩放，加载完成后淡出，不用空白页或无限动画代替，不额外添加等待时间。
+
+### 表单展示与信息层级
+
+默认仅展示完成任务必需的信息，自动配置项不要求用户重复填写。连接表单为名称、提供商、API Key、测试与底部保存；协议、地址等放默认收起的“高级设置”。自定义服务按需展开必要地址；折叠保留草稿和检测结果。
+
+| 对象 | 规则 | 组件 |
+| --- | --- | --- |
+| 页面与底栏 | 统一外边距，当前标题与返回箭头共用紧凑点击区 | SettingsListFrame / BexSettingsHeader |
+| 标签、控件、说明 | 固定顺序，说明和错误紧跟所属控件 | BexFormField / BexFormLabel / BexFormHint |
+| 输入、下拉与折叠入口 | 共用外框、尺寸、内边距和箭头样式 | BexInputSurface / BexExpandableControl |
+| 分组 | 标题位于卡片外，与内容文字对齐；不使用菜单标题代替 | SettingsGroup / BexFormLabel |
+| 图标行 | 固定图标列，同类文字起点一致 | BexMenuItem / BexModelLogo |
+| 操作 | 每页一个主要操作，保存放底部，测试为中性次按钮；新建页不显示删除 | BexButton |
+
+内容左边界由 `formInset = activeInset + md` 管理；卡片内部已有内缩时不重复叠加。标题上下使用 `sectionGap`，字段内部使用 `fieldGap`；可选提示在注册 LazyColumn item 前判断，避免空项造成间距。
+
+控件的按压、展开和忙碌状态按实例隔离。开关 busy 只锁定自身交互，不改变无关按钮和文字颜色；单项配置更新基于锁内最新值，不写回过时整份设置。
+
+### 页面与导航
+
+- 聊天工具栏显式使用 compact 尺寸，不修改全局表单规格。用户消息保留气泡，AI 回答不套外框；只有代码等局部内容使用底色。
+- 设置首页依次为模型（模型管理、能力管理）、通用（外观、语言）、关于（源代码）。模型添加按钮固定底部；技能分类通过“管理技能”进入独立列表。
+- 设置顶部统一 `BexSettingsHeader`，只显示返回箭头和当前标题，不再拼接“返回”文字按钮。
+- 局部菜单、确认或关于信息叠加在当前页面上，不能顺带关闭底层。设置覆盖侧栏，返回保留侧栏；切换会话不关闭侧栏，草稿和滚动位置按会话保存。
+- 二级页面复用 `BexPageOverlay`。被完全覆盖的页面以 `BexRetainedPage` 跳过绘制，保留组合和状态；上层开始退出时恢复底层。隐藏页面暂停计时、加载及无关输入法避让，屏蔽焦点和无障碍交互。
+- 侧栏顶部问候语、最近标题及底部操作固定，仅会话列表滚动；新对话由聊天页“＋”创建，优先复用空白会话，长按确认删除，正在执行的会话不能删除。
+- 菜单共用 `BexMenuState` / `BexInputMenu`：旧层退出后进入新层，保留退出内容快照；同一入口切换展开目标，连续点击以最后意图为准，忽略失效回调。
+- 菜单图标和背景派生自同一状态，图标复用 `BexAnimatedMenuIcon` 连续形变。已选项幂等，退出时拦截选择；外部关闭由宿主统一处理，防止同次点击开关竞争。
+- 外观只覆盖允许的 token，并提供恢复默认；源代码及网页跳转由执行层通过 Android API 发起，返回不重建应用页面。
+
+### 性能与基本交互
+
+输入、选择、焦点、输入法、无障碍语义和系统返回交给 Foundation，不因自定义视觉牺牲基本交互。
+
+每个新增或修改页面都必须处理以下方面：
+
+1. **稳定状态**：草稿、选中项和滚动位置由稳定宿主持有；复杂编辑页按需准备，不在进场第一帧同步构建大表单或重置列表。
+2. **最小订阅**：输入只影响对应字段；流式文本和工具心跳只影响消息区域。长列表使用稳定 key/contentType，不在普通 Column 中一次构建全部重型编辑器。
+3. **绘制与动画**：逐帧状态尽量在图层或绘制阶段读取，不叠加无必要的阴影、涟漪和布局动画；历史工具节点不持有持续计时器。
+4. **异步与持久化**：IO、解析及大批计算离开主线程；目录和参数从本地缓存恢复，不因重新进页强制联网。结果绑定当前配置或草稿令牌，保存、删除、测试及返回均防止重复提交。
+5. **交付复核**：检查进入/返回、输入、滚动、菜单和数据恢复。遵循[验证范围](AGENTS.md#编译与实机验证)，没有设备采样不宣称已证明不卡顿或报告虚构性能提升。
+
+既有导航调整记录见 [UI 导航复核](docs/ui-navigation-review.md)，记录不替代本规范。
+
+### 通用组件与扩展
+
+基于 Compose Foundation、UI 和 Animation，自行管理视觉与交互，不依赖 Material 组件。
+
+- `BexAppLogo.kt`：软件品牌 Logo，与系统启动图使用同源素材；欢迎区和加载页共用品牌尺寸，侧栏复用小规格。启动过渡位于 `startup/BexStartupScreen.kt`，轻微缩放与淡出均使用 BexMotion，退出后卸载，不保留持续动画。
+
+- `BexModelLogo.kt`：模型图片显示、预制 Logo 目录与自动匹配。品牌图片保留原色，以 Crop 铺满圆形裁剪区域；列表使用 BexStyle.icon，当前模型按钮通过 fillContainer 填满原有控件区域。通用图标使用主题色。
+- `BexForm.kt`：统一字段标签、下方说明、输入/选择共用外框 BexInputSurface 与高级设置入口；BexField 和 BexDropdown 共用标签→控件→说明顺序。
+- `BexTheme.kt`：不可变深浅色主题、字体样式。
+- `BexDisplayMode.kt`：根据已保存的显示模式切换应用资源的 night 配置，统一复用两份颜色 XML；与 BexLanguage 嵌套提供资源，不重建页面或覆盖输入草稿。
+- `BexControls.kt`：文字、面板、按钮、图标、顶部栏、分隔线及设置输入框。
+- `BexOverlays.kt`：侧边抽屉、确认弹窗和加载指示器。
+- 聊天专用的状态型输入组合留在 `chat/ChatInput.kt`，使用 Foundation BasicTextField；业务流程仍交给执行层。
+
+#### 使用约束
+
+页面复用上述基础组件。文字仅维护在 `app/src/main/language/cn.xml` 和 `en.xml`，构建后通过 Android 多语言资源 ID 引用；按钮点击区域统一使用 BexStyle.touch/compactTouch，使用 Foundation 点击语义支持焦点、键盘和无障碍。输入、选择、滚动及输入法交互交给 Foundation。确认与关于信息使用 Compose UI Dialog；侧栏与页面转场在同一 Activity 窗口中进行，支持系统返回并隔离底层可访问语义。
+
+输入的文本读取局限于编辑器、占位符和发送按钮。欢迎语、抽屉位移与透明度在 graphicsLayer 阶段读取动画状态；加载指示器在 Canvas 绘制阶段读取动画状态。不为按钮叠加涟漪、阴影或尺寸动画。消息和会话列表使用稳定 key 与 contentType。
+
+这些是控制开销的实现选择，不能视为已经证实性能提升。后续经开发者授权后在设备上测量帧耗时、输入响应、内存等指标，再决定优化方向。
+
+#### 视觉规格与扩展
+
+`res/values/dimens.xml` 是固定尺寸与字体的唯一来源，`BexStyle` 读取尺寸，`BexTheme` 读取字号和行高。颜色在 `values/bex_colors.xml` 与 `values-night/bex_colors.xml`。不得在组件或页面中新增裸 dp/sp，也不能为单项需求添加随意规格。
+
+底栏统一为资源定义的触控区、可见控件高度和图标尺寸。`BexToolButton` 负责圆形和胶囊的共同对齐；`BexMenuItem` 负责纵向列表行、说明、选中标记和高亮。
+
+`BexComposer` 的插槽：`editor`、`accessories`、`leading`、`trailing`、`popup`。例如后续附件预览放入 accessories；增加按钮放入 leading/trailing；注册新的 BexComposerMenu 并用按钮打开其 id，即可增加菜单而不修改容器。菜单行使用 BexMenuItem 的 leading/trailing 插槽扩展图标和辅助内容。
+
+界面语言由执行层保存选择，`BexLanguage` 提供局部语言资源上下文；设置页可即时切换简体中文与英文，不重建页面或修改用户消息。
+
+#### 侧边栏与圆角
+
+`BexDrawer` 负责模态容器、遮罩、位移和统一右侧圆角。宽度比例来自 `res/values/fractions.xml`，最大宽度来自 dimens。`BexSidebar` 固定展示品牌、最近标题和底部 footer，仅最近会话列表在溢出可用高度时允许滚动；顶部不再展示导航入口；业务层通过插槽传入操作和会话数据。`BexSidebarBrand`、`BexSidebarAction`、`BexSidebarRecent` 为可复用子组件。
+
+全项目非圆形控件只引用 `bex_corner_radius`，统一通过 BexShapes 创建形状；不得把间距档位用作圆角半径，也不得新增本地圆角。圆形/胶囊与贴边直角只使用 BexShapes 的命名形状。
+
+#### 成对过渡动画
+
+`BexMotion` 是动画参数唯一入口，参数源仍是 `res/values/dimens.xml`。每个场景包含 `enter_ms` 和 `exit_ms` 一对时长；统一的 enter/exit 曲线各使用 x1、y1、x2、y2 四个 fraction 控制点。百分比 40% 表示无量纲 0.4，不参与屏幕密度或字号缩放。
+
+调用 `val motion = BexMotion.page/drawer/menu/welcome`，在 transitionSpec 中按目标方向调用 `motion.spec(targetState)`。位移与透明度共用同一对参数，支持动画中途反向。加载指示器使用独立的 BexMotion.loading 连续旋转规格。菜单退出后才移除 Popup；侧栏保留组合并移出屏幕，列表状态不因关闭被销毁；页面或生命周期整体销毁时按 Compose 生命周期立即取消动画。
+
+禁止在其他文件调用 tween、spring 或 CubicBezierEasing 创建局部动画规格，构建前统一检查。
+
+透明度也属于成对动画规格：`enter_alpha` / `exit_alpha` 在 dimens 中定义目标值，`motion.alpha(targetState)` 取出目标，仍使用 `motion.spec(targetState)` 插值。抽屉和菜单从透明到不透明，退出反向；欢迎语进入键盘展开状态时变淡，退出恢复。遮罩使用 `bex_motion_scrim_max_alpha`，侧栏与遮罩同窗口绘制，避免系统窗口动画与 Compose 动画叠加。
+
+#### active 与外框的圆角关系
+
+外框使用 BexShapes.panel（唯一基础半径 bex_corner_radius），内层高亮使用 BexShapes.active：半径 = max(外框半径 - bex_active_inset, 0)。bex_active_inset 是现有间距档位的资源别名，不新增随意圆角。菜单、最近会话列表和底栏的背景内缩同步使用该 inset；最近会话的文字内边距补足到既有标题对齐线。通用按钮的选中、按压与悬停统一使用 active 形状；真正的圆形图标按钮仍为圆形。
+
+#### 字重
+
+全局唯一字重入口为 `BexTheme.defaultWeight = FontWeight.Normal`。全部文字档位和编辑器共享它，BexText 也强制使用默认字重；页面与其他组件不得另设粗细，构建检查会拦截。
+
+#### 设置页顶部栏
+
+所有设置首页和子面板复用 `BexSettingsHeader(title, onBack)`，左侧是带无障碍返回说明的箭头图标，右侧紧接当前标题。禁止各设置面板自行拼接“返回”文字按钮与标题；返回回调交给导航层。
+
+#### 导航宿主与动画生命周期
+
+- BexPageOverlay：稳定底层之上的二级页面，同步位移与透明度，退出完成后才移除。聊天输入、设置草稿和各页滚动状态由对应的稳定宿主持有。
+- BexDrawer：同窗口且保留组合，尺寸直接由窗口约束计算，不用 onSizeChanged 回写状态来决定首帧位移。隐藏时清理可访问语义并禁止焦点进入；关闭时停止问候语计时任务。
+- BexMenuState：仅一个菜单实例，不同菜单之间按“退出完成→进入下一个”切换，同一入口再次点击切换展开/收起，允许反向并取消旧切换意图，不积压重复打开请求；退出使用当前内容快照，不随配置结果改动高度。
+- 动画是否还在执行由 currentState、targetState 与 isIdle 一起判断；不能只看两个状态，否则进入途中返回会提前卸载内容。
+- BexSettingsHeader 的箭头和标题为同一个紧凑点击区，避免按钮和标题各自的内边距叠加。
+
+导航流程和对照分析见[历史 UI 导航复核](docs/ui-navigation-review.md)。以上实现独立编写，不复制参考项目代码。
+
+设置页在保留的侧栏上方显示，返回只关闭设置；切换最近会话不关闭侧栏。聊天页不以会话 ID 整体重建，编辑状态和滚动状态按会话缓存。输入框菜单的宿主处理外部空白点击，Popup 不再同时触发外部关闭；选择已选中模型/思考档位不保存配置、不关闭菜单，退出动画期间不允许再次点击选项。
+
+输入框菜单按钮使用 BexMenuState.toggle，并以 isRequested(id) 派生图标、背景与无障碍展开状态；添加按钮为 ＋/－，思考按钮为下/上箭头。退出回调携带菜单 id 并检查目标状态，不能关闭已重新展开的菜单。不同菜单只保存一个最新待切换目标。
+
+菜单按钮图标使用 BexAnimatedMenuIcon：ADD 保留横线、竖线旋转并淡出，CHEVRON 使用同一张图标旋转到另一方向。动画状态只在 graphicsLayer 读取，连续点击从当前位置反向，不移除和重建图标。BexMotion.control 复用菜单进出时长/曲线/透明度端点，旋转角度同样集中在 dimens.xml。
+
+设置分组标题必须位于选项卡片外部；标题使用 BexFormLabel，BexMenuHeading 仅用于菜单。首页顺序为模型、通用、关于；外观页仅展示统一资源参数，源代码入口的外部跳转通过执行层回调完成。
+
+#### 设置选择器与三级编辑器
+
+- `BexDropdown` 是统一的服务商/模型选择器：锚点等宽 Popup，不把选项插入表单流，复用 `BexInputMenu`、`BexMotion.menu` 与 `BexShapes`。长列表通过带稳定 key 的 LazyColumn 按需组合，选中项重复点击不触发选择回调；页面退出关闭浮层。
+- `BexPageOverlay(keepComposed = true)` 支持预先组合并保留编辑页，隐藏时屏蔽焦点/无障碍，仍在绘制阶段读取动画进度。`onOpened` 表示进入过渡真正结束；不要在动画第一帧创建大型表单或重置滚动。
+- `BexRetainedPage` 只在完全被上层覆盖时跳过底页绘制，保留其组合/列表状态；上层开始退出就恢复绘制，避免返回时空白。
+- 设置底部操作通过 `SettingsListFrame.footer` 固定承载；连接保存为底部主按钮；仅编辑已有连接时展示删除，测试为内容区中性次按钮。
+
+选择器等宽约束：`BexDropdown` 自己持有标题、可见外框和浮层锚点；锚点宽度在内容内缩之前读取，浮层复用同一宽度。页面不得再用带内边距的 `SettingsGroup` 等外框包裹选择器，否则外框与菜单会相差两侧内缩宽度。
+
+模型菜单层级：`BexComposerMenu.lazyContent` 提供惰性菜单插槽；连接列表与具体模型列表复用 `BexInputMenu`，通过 `BexMenuState.navigate` 在旧层退出后显示新层，保留统一宽度、圆角、位移和透明度。模型菜单按钮按整个菜单组反映展开状态；二级返回先回到连接列表，不直接关闭输入区域或底层聊天。
+
+BexChoice 可通过 imageResource 提供图片，BexDropdown 在选中值和选项行统一展示。连接使用 logoKey 保存展示偏好，空值表示自动、generic 表示通用图标；不存储构建生成的资源整数 ID，也不将 Logo 选择计入连接指纹。
+
+表单内容左边界统一为 BexStyle.formInset（activeInset + md）。SettingsGroup 的标题与卡片内部文字对齐；卡片内的行保留 md，独立表单开关使用 inPanel=false。分组标题上下使用 sectionGap（lg），字段内部使用 fieldGap（sm）；标题不另加纵向 padding，隐藏提示不注册空列表项。详细规范见[界面设计规范](#全局界面设计规范)。
+
+## AI 协作与测试约定
+
+### 设计哲学与文档维护
+
+README 中的项目原则、阶段目标、分层职责和界面约束是实现要求。未经开发者明确要求，不得因代码未实现或存在差异而删除、弱化要求；差异记录为待实现事项，改变设计须开发者明确要求。
+
+项目只保留根目录一个 README，新增说明归入所属章节，合并重复内容并同步目录、职责表、架构图和引用，不逐次追加冲突条款，不再拆分为模块 README 或独立的项目说明文档。AI 具体开发规范保留在 [AGENTS.md](AGENTS.md)，素材许可和历史验证记录各自保留。
+
+### 编译与实机验证
+
+默认由 AI 修改代码和文档。没有开发者明确要求，只执行代码修改，不允许自己执行编译，不自主做 USB/ADB 安装、启动、截图或实机测试；实机验证由开发者自行完成。纯文档修改检查内容和链接，不必重新构建应用。交付时如实说明执行过的检查和未验证范围。
