@@ -40,6 +40,8 @@ private class TimelineRowGroups {
     private val groups = mutableListOf<List<TimelineRow>>()
     fun add(row: TimelineRow) { groups.add(listOf(row)) }
     fun addAll(rows: List<TimelineRow>) { if (rows.isNotEmpty()) groups.add(rows) }
+    fun mark(): Int = groups.size
+    fun since(mark: Int): List<TimelineRow> = groups.drop(mark).flatten()
     fun indexed(): List<TimelineRow> = TimelineRowIndex(groups.toList())
 }
 private class TimelineRowIndex(private val groups: List<List<TimelineRow>>) : AbstractList<TimelineRow>() {
@@ -107,60 +109,71 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
     val tableScrolls = remember(conversationId) { mutableMapOf<String, ScrollState>() }
     var animateProcessReflow by remember(conversationId) { mutableStateOf(false) }
     val animationScope = rememberCoroutineScope()
+    val collapsedHistory = remember(conversationId) { mutableMapOf<String, List<TimelineRow>>() }
     var historyReady = true
     val rowGroups = TimelineRowGroups()
     with(rowGroups) {
         timeline.forEach { message -> key(message.id) {
-            if (message.role == ChatRole.USER) add(TimelineRow(message.id, TimelineRowKind.USER, message))
-            else {
-                val liveMessage = busy && pending?.id == message.id
-                val phase = execution?.takeIf { it.messageId == message.id }?.phase
-                val statuses = if (liveMessage) execution?.tools.orEmpty() else message.toolExecutions
-                val summaryKey = message.id + ":process"
-                val hasProcess = message.durationMs != null || message.trace.isNotEmpty() ||
-                    !message.reasoningText.isNullOrEmpty() || statuses.isNotEmpty()
-                if (!liveMessage && hasProcess) add(TimelineRow(summaryKey, TimelineRowKind.SUMMARY, message))
-                if (liveMessage && message.trace.firstOrNull()?.kind != TraceKind.THINKING)
-                    add(TimelineRow(summaryKey, TimelineRowKind.STATUS, messageId = message.id, phase = phase, running = true))
-                val showProcess = liveMessage || expanded[summaryKey] == true
-                // 收起时只为最终正文建立组合节点，不进入隐藏过程的解析和状态分支。
-                val displayedTrace = remember(message.trace, showProcess) {
-                    if (showProcess) message.trace else message.trace.filter { it.finalAnswer }
+            val collapsed = message.id != pending?.id && expanded[message.id + ":process"] != true
+            val cached = if (collapsed) collapsedHistory[message.id] else null
+            if (cached != null) { addAll(cached) } else {
+                val mark = mark()
+                if (message.role == ChatRole.USER) add(TimelineRow(message.id, TimelineRowKind.USER, message))
+                else {
+                    val liveMessage = busy && pending?.id == message.id
+                    val phase = execution?.takeIf { it.messageId == message.id }?.phase
+                    val statuses = if (liveMessage) execution?.tools.orEmpty() else message.toolExecutions
+                    val summaryKey = message.id + ":process"
+                    val hasProcess = message.durationMs != null || message.trace.isNotEmpty() ||
+                        !message.reasoningText.isNullOrEmpty() || statuses.isNotEmpty()
+                    if (!liveMessage && hasProcess) add(TimelineRow(summaryKey, TimelineRowKind.SUMMARY, message))
+                    if (liveMessage && message.trace.firstOrNull()?.kind != TraceKind.THINKING)
+                        add(TimelineRow(summaryKey, TimelineRowKind.STATUS, messageId = message.id, phase = phase, running = true))
+                    val showProcess = liveMessage || expanded[summaryKey] == true
+                    // 收起时只为最终正文建立组合节点，不进入隐藏过程的解析和状态分支。
+                    val displayedTrace = remember(message.trace, showProcess) {
+                        if (showProcess) message.trace else message.trace.filter { it.finalAnswer }
+                    }
+                    displayedTrace.forEachIndexed { index, node -> key(node.id) {
+                        if (node.finalAnswer || showProcess) when (node.kind) {
+                            TraceKind.TEXT -> {
+                                val body = rememberMarkdownRows(node.id, node.text, liveMessage && index == message.trace.lastIndex, message.id)
+                                if (!liveMessage && node.finalAnswer && !body.ready) historyReady = false
+                                addAll(body.rows)
+                            }
+                            TraceKind.THINKING -> {
+                                add(TimelineRow(node.id + ":thinking", TimelineRowKind.THINKING, messageId = message.id,
+                                    node = node, running = liveMessage && index == message.trace.lastIndex && phase == ConversationPhase.THINKING,
+                                    expansionKey = node.id))
+                                if (expanded[node.id] == true) add(TimelineRow(node.id + ":detail", TimelineRowKind.DETAIL,
+                                    messageId = message.id, node = node, expansionKey = node.id))
+                            }
+                            TraceKind.TOOL -> {
+                                val status = statuses.firstOrNull { it.callId == node.callId }
+                                add(TimelineRow(node.id + ":heading", TimelineRowKind.TOOL, messageId = message.id,
+                                    node = node, status = status, running = liveMessage && status?.active == true, expansionKey = node.id))
+                            }
+                        }
+                    } }
+                    if (liveMessage && phase in setOf(ConversationPhase.WAITING_MODEL, ConversationPhase.PREPARING) && message.trace.isNotEmpty())
+                        add(TimelineRow(message.id + ":waiting:" + message.trace.last().id, TimelineRowKind.STATUS,
+                            messageId = message.id, phase = phase, running = true))
+                    // 旧记录沿用已有思考和终态，不推断精确工具插入位置。
+                    if (message.trace.isEmpty()) {
+                        // 旧消息中的 reasoningText 仅保留在存储兼容层，不向界面展示。
+                        if (showProcess) statuses.forEach { status ->
+                            val id = message.id + ":legacy-tool:" + status.callId
+                            add(TimelineRow(id, TimelineRowKind.TOOL, messageId = message.id, status = status,
+                                running = liveMessage && status.active, expansionKey = id))
+                            if (expanded[id] == true) add(TimelineRow(id + ":missing", TimelineRowKind.HINT, messageId = message.id, expansionKey = id))
+                        }
+                        val body = rememberMarkdownRows(message.id + ":answer", message.text, liveMessage, message.id)
+                        if (!liveMessage && !body.ready) historyReady = false
+                        addAll(body.rows)
+                    } else if (!liveMessage && showProcess && message.trace.none { !it.finalAnswer })
+                        add(TimelineRow(message.id + ":no-thinking", TimelineRowKind.HINT, messageId = message.id))
                 }
-                displayedTrace.forEachIndexed { index, node -> key(node.id) {
-                    if (node.finalAnswer || showProcess) when (node.kind) {
-                        TraceKind.TEXT -> {
-                            val body = rememberMarkdownRows(node.id, node.text, liveMessage && index == message.trace.lastIndex, message.id)
-                            if (!liveMessage && node.finalAnswer && !body.ready) historyReady = false
-                            addAll(body.rows)
-                        }
-                        TraceKind.THINKING -> {
-                            // 思考内容属于模型内部过程，不进入时间线，也不交给 Markdown 渲染器。
-                        }
-                        TraceKind.TOOL -> {
-                            val status = statuses.firstOrNull { it.callId == node.callId }
-                            add(TimelineRow(node.id + ":heading", TimelineRowKind.TOOL, messageId = message.id,
-                                node = node, status = status, running = liveMessage, expansionKey = node.id))
-                        }
-                    }
-                } }
-                if (liveMessage && phase in setOf(ConversationPhase.WAITING_MODEL, ConversationPhase.PREPARING) && message.trace.isNotEmpty())
-                    add(TimelineRow(message.id + ":waiting:" + message.trace.last().id, TimelineRowKind.STATUS,
-                        messageId = message.id, phase = phase, running = true))
-                // 旧记录沿用已有思考和终态，不推断精确工具插入位置。
-                if (message.trace.isEmpty()) {
-                    // 旧消息中的 reasoningText 仅保留在存储兼容层，不向界面展示。
-                    if (showProcess) statuses.forEach { status ->
-                        val id = message.id + ":legacy-tool:" + status.callId
-                        add(TimelineRow(id, TimelineRowKind.TOOL, messageId = message.id, status = status,
-                            running = liveMessage, expansionKey = id))
-                        if (expanded[id] == true) add(TimelineRow(id + ":missing", TimelineRowKind.HINT, messageId = message.id, expansionKey = id))
-                    }
-                    val body = rememberMarkdownRows(message.id + ":answer", message.text, liveMessage, message.id)
-                    if (!liveMessage && !body.ready) historyReady = false
-                    addAll(body.rows)
-                } else if (!liveMessage && showProcess && message.trace.none { !it.finalAnswer })
-                    add(TimelineRow(message.id + ":no-thinking", TimelineRowKind.HINT, messageId = message.id))
+                if (collapsed && historyReady) collapsedHistory[message.id] = since(mark)
             }
         } }
     }
@@ -199,13 +212,14 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
         }
         previousLastId = last?.id
     }
+    val responding by rememberUpdatedState(busy && execution?.phase == ConversationPhase.RESPONDING)
     LaunchedEffect(conversationId, listState, interactive) {
         if (interactive) snapshotFlow {
             val info = listState.layoutInfo
             val tail = info.visibleItemsInfo.lastOrNull()
             val overflow = if (tail != null && tail.index == info.totalItemsCount - 1)
                 (tail.offset + tail.size + info.afterContentPadding - info.viewportEndOffset).coerceAtLeast(0) else null
-            TailLayout(followTail, busy && execution?.phase == ConversationPhase.RESPONDING,
+            TailLayout(followTail, responding,
                 listState.isScrollInProgress, info.totalItemsCount - 1, overflow)
         }.collect { layout ->
             if (layout.following && layout.responding && !layout.moving && layout.lastIndex >= 0) {

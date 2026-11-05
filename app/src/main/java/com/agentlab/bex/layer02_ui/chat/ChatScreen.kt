@@ -1,10 +1,6 @@
 package com.agentlab.bex.layer02_ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -74,7 +70,6 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val waitingForReply = messages.lastOrNull()?.role == ChatRole.USER
-    val conversationMotion = BexMotion.page
 
     BexPanel(
         modifier = Modifier.fillMaxSize(),
@@ -118,17 +113,14 @@ fun ChatScreen(
                         }
                     },
                 )
-                AnimatedContent(targetState = conversationId, modifier = Modifier.weight(1f).fillMaxWidth(),
-                    transitionSpec = { fadeIn(animationSpec = conversationMotion.spec(true)) togetherWith
-                        fadeOut(animationSpec = conversationMotion.spec(false)) },
-                    label = "conversation change") { displayedConversation ->
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             // 在布局阶段合并系统导航栏和键盘边距，不额外启动一套高度动画。
                             .windowInsetsPadding(if (interactive) WindowInsets.navigationBars.union(WindowInsets.ime) else WindowInsets.navigationBars),
                     ) {
-                        if (displayedConversation != conversationId || messages.isEmpty()) {
+                        if (messages.isEmpty()) {
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
                             ChatTimeline(
@@ -165,7 +157,7 @@ fun ChatScreen(
                             onSend = onSend,
                             onStop = onStop,
                             responding = snapshot.busyId != null && snapshot.busyId == snapshot.activeId,
-                            sendingEnabled = snapshot.ready && !snapshot.savingSettings && snapshot.busyId == null && !waitingForReply && snapshot.settings.apiKey.isNotBlank(),
+                            sendingEnabled = snapshot.ready && !snapshot.savingSettings && snapshot.busyId == null && snapshot.settings.apiKey.isNotBlank(),
                             settings = snapshot.settings,
                             selectionEnabled = !snapshot.savingSettings,
                             onModel = onModel,

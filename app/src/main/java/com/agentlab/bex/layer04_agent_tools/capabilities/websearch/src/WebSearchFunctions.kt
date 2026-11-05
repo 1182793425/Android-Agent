@@ -8,7 +8,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /** 网页搜索和读取的函数调用实现，负责参数校验和网页证据转换。 */
-internal class WebSearchFunctions(private val searchProvider: WebSearchProvider, private val profile: ModelProfile) {
+internal class WebSearchFunctions(private val searchProvider: WebSearchProvider, private val profile: WebSearchSource) {
     val definitions = listOf(
         ToolDefinition("web_search", "Search current public web information. Use precise queries; fetch pages when details are needed.",
             """{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":128},"count":{"type":"integer","minimum":1,"maximum":5}},"required":["query"],"additionalProperties":false}"""),

@@ -94,7 +94,7 @@ abstract class JsonProtocolConnection : AiConnection {
         return try {
             val baseline = probe(ThinkingEffort.OFF)
             val verified = mutableListOf<ThinkingEffort>()
-            val candidates = if (protocol == ConversationProtocol.ANTHROPIC_MESSAGES) listOf(ThinkingEffort.OFF, ThinkingEffort.ON)
+            val candidates = if (current.customReasoning || protocol == ConversationProtocol.ANTHROPIC_MESSAGES) listOf(ThinkingEffort.OFF, ThinkingEffort.ON)
                 else listOf(ThinkingEffort.OFF, ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH)
             for (level in candidates) {
                 try {

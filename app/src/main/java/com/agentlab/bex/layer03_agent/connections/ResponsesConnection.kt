@@ -37,6 +37,7 @@ class ResponsesConnection : JsonProtocolConnection() {
             request.tools.forEach { tool -> put(JSONObject().put("type", "function").put("name", tool.name)
                 .put("description", tool.description).put("parameters", JSONObject(tool.parameters)).put("strict", false)) }
         }).put("tool_choice", if (request.finishWithoutTools) "none" else "auto")
+        ReasoningParameters.apply(body, profile, request.settings.thinking)
         val json = if (request.onProgress != null) StreamingRequest.execute(profile, "/responses", body, request.onProgress)
             else requestJson(profile, "/responses", body)
         if (json.optString("status") != "completed" || json.has("error") && !json.isNull("error")) throw AiException(ChatFailure.RESPONSE)

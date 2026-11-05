@@ -58,7 +58,8 @@ data class ChatSnapshot(
     val conversations: List<Conversation> = emptyList(),
     val activeId: String? = null,
     val settings: AiSettings = AiSettings(),
-    val busyId: String? = null,
+    val busyIds: Set<String> = emptySet(),
+    val conversationFailures: Map<String, ChatFailure> = emptyMap(),
     val failure: ChatFailure? = null,
     val failedId: String? = null,
     val savingSettings: Boolean = false,
@@ -69,5 +70,6 @@ data class ChatSnapshot(
     val capabilityInspection: CapabilityInspection = CapabilityInspection(),
     val webInspection: WebSearchInspection = WebSearchInspection(),
 ) {
+    val busyId: String? get() = activeId?.takeIf { it in busyIds }
     val active: Conversation? get() = conversations.firstOrNull { it.id == activeId }
 }

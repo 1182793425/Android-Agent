@@ -269,12 +269,12 @@
     <string name="skill_management_help">手动添加和对话创建的技能统一在此管理。单项启停从下一轮对话生效。</string>
     <string name="skill_category_disabled">技能总开关已关闭。可继续管理这些技能，开启总开关后，已启用的技能才会提供给对话。</string>
     <string name="default_model">新对话默认模型</string>
-    <string name="search_model_management">搜索模型管理</string>
-    <string name="add_search_model">添加搜索模型</string>
-    <string name="edit_search_model">编辑搜索模型</string>
-    <string name="no_search_models">尚未添加搜索模型</string>
-    <string name="selected_search_model">当前搜索模型</string>
-    <string name="custom_deepseek">自定义 DeepSeek 来源</string>
+    <string name="search_model_management">网页服务管理</string>
+    <string name="add_search_model">添加网页服务</string>
+    <string name="edit_search_model">编辑网页服务</string>
+    <string name="no_search_models">尚未添加网页服务</string>
+    <string name="selected_search_model">当前网页服务</string>
+    <string name="custom_deepseek">自定义兼容服务</string>
     <string name="test_search">测试搜索</string>
     <string name="search_testing">正在测试搜索…</string>
     <string name="search_test_success">搜索测试通过</string>
@@ -293,4 +293,7 @@
     <string name="process_tool_label">%1$s%2$s</string>
     <string name="process_details_unavailable">模型未提供可显示的思考内容，或此记录未保存操作详情。</string>
     <string name="process_unknown">状态未知</string>
+    <string name="reasoning_parameters_on">思考开启参数（JSON）</string>
+    <string name="reasoning_parameters_off">思考关闭参数（JSON）</string>
+    <string name="reasoning_parameters_help">可选。填写后覆盖预设思考格式；空对象表示不发送参数。不得覆盖模型、消息、工具或流式字段。</string>
 </resources>

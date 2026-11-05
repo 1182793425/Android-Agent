@@ -14,6 +14,7 @@ data class ToolDefinition(val name: String, val description: String, val paramet
 /** 本次调用的配置与证据接收入口，执行结果统一由 execute 返回字符串。 */
 class ToolContext(
     val settings: AiSettings,
+    val conversationId: String? = null,
     onWebEvidence: (WebEvidence) -> Unit = {},
     private val onProgress: (ToolProgress) -> Unit = {},
 ) {

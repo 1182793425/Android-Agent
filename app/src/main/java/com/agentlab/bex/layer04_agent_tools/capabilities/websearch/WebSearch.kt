@@ -11,6 +11,7 @@ class WebSearch(
     private val searchProviders: List<WebSearchProvider> = listOf(DeepSeekWebSearchProvider()),
     private val timeoutMs: Long = 60_000L,
 ) : FunctionCallTool {
+    private val adapters = searchProviders.associateBy { it.protocolId }.also { require(it.size == searchProviders.size) }
     override val id = "websearch"
     override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(
         if (call.name == "web_search") ToolDisplayKind.WEB_SEARCH else ToolDisplayKind.WEB_READ)
@@ -37,9 +38,8 @@ class WebSearch(
     private fun functions(settings: AiSettings): WebSearchFunctions {
         val source = settings.webSearch.selected ?: throw AiException(ChatFailure.WEB_UNAVAILABLE)
         if (!source.tested) throw AiException(ChatFailure.WEB_UNAVAILABLE)
-        val profile = source.profile()
-        val provider = searchProviders.firstOrNull { it.supports(profile) }
+        val provider = adapters[source.protocolId]?.takeIf { it.supports(source) }
             ?: throw AiException(ChatFailure.WEB_UNAVAILABLE)
-        return WebSearchFunctions(provider, profile)
+        return WebSearchFunctions(provider, source)
     }
 }

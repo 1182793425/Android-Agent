@@ -57,6 +57,7 @@ class ChatCompletionsConnection : AiConnection {
         } finally { connection.disconnect() }
     }
     private fun thinking(body: JSONObject, profile: ModelProfile, effort: ThinkingEffort) {
+        if (profile.customReasoning) { ReasoningParameters.apply(body, profile, effort); return }
         val enabled = effort != ThinkingEffort.OFF
         val level = effort.name.lowercase(Locale.ROOT)
         when (profile.dialect) {
@@ -75,7 +76,7 @@ class ChatCompletionsConnection : AiConnection {
     override suspend fun complete(request: AiRequest): AiReply {
         val profile = request.settings.profiles.firstOrNull { it.id == request.settings.selectedProfileId }
             ?: throw AiException(ChatFailure.CONFIGURATION)
-        if (request.settings.thinking != ThinkingEffort.OFF && profile.reasoning == ReasoningSupport.UNSUPPORTED) throw AiException(ChatFailure.CONFIGURATION)
+        if (request.settings.thinking != ThinkingEffort.OFF && !profile.customReasoning && profile.reasoning == ReasoningSupport.UNSUPPORTED) throw AiException(ChatFailure.CONFIGURATION)
         val messages = JSONArray()
         val deepSeekTools = request.tools.isNotEmpty() && profile.dialect == ReasoningDialect.DEEPSEEK
         fun appendExchange(exchange: ToolExchange) {
@@ -89,16 +90,15 @@ class ChatCompletionsConnection : AiConnection {
             exchange.results.forEach { result -> messages.put(JSONObject().put("role", "tool").put("tool_call_id", result.callId).put("content", result.content)) }
         }
         request.messages.forEach { message ->
-            val replayTrace = deepSeekTools && message.provider == profile.providerId && (message.requestedModel ?: message.model) == profile.model
-            if (replayTrace) message.toolExchanges.forEach(::appendExchange)
+            // 历史始终重放规范文本与证据；协议私有续接仅保留在当前轮。
             val wire = JSONObject().put("role", message.role.name.lowercase(Locale.ROOT))
-                .put("content", if (replayTrace) message.text else message.contextText())
-            if (deepSeekTools && message.role == ChatRole.ASSISTANT) wire.put("reasoning_content", if (replayTrace) message.reasoningText ?: "" else "")
+                .put("content", message.contextText())
+            if (deepSeekTools && message.role == ChatRole.ASSISTANT) wire.put("reasoning_content", "")
             messages.put(wire)
         }
         request.exchanges.forEach(::appendExchange)
         val body = JSONObject().put("model", profile.model).put("messages", messages).put("stream", profile.dialect == ReasoningDialect.QWEN)
-        if (deepSeekTools || profile.explicitOff || request.settings.thinking != ThinkingEffort.OFF) thinking(body, profile, request.settings.thinking)
+        if (profile.customReasoning || deepSeekTools || profile.explicitOff || request.settings.thinking != ThinkingEffort.OFF) thinking(body, profile, request.settings.thinking)
         if (request.tools.isNotEmpty()) {
             val tools = JSONArray()
             request.tools.forEach { tool -> tools.put(JSONObject().put("type", "function").put("function", JSONObject()
@@ -177,10 +177,10 @@ class ChatCompletionsConnection : AiConnection {
         val current = profile.copy(model = selected.id)
         return try {
         // 先验证普通生成，再独立检测可选思考参数。
-        val baseline = httpRequest(current, "/chat/completions", testBody(current))
+        val baseline = httpRequest(current, "/chat/completions", testBody(current).also { ReasoningParameters.apply(it, current, ThinkingEffort.OFF) })
         baseline.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
         val baselineReasoning = observedReasoning(baseline)
-        val candidates = when (current.dialect) {
+        val candidates = if (current.customReasoning) listOf(ThinkingEffort.OFF, ThinkingEffort.ON) else when (current.dialect) {
             ReasoningDialect.NONE -> emptyList()
             ReasoningDialect.QWEN -> listOf(ThinkingEffort.OFF, ThinkingEffort.ON)
             ReasoningDialect.DEEPSEEK -> listOf(ThinkingEffort.OFF) + (selected.thinkingEfforts ?: listOf(ThinkingEffort.LOW, ThinkingEffort.HIGH, ThinkingEffort.MAX))
@@ -188,6 +188,7 @@ class ChatCompletionsConnection : AiConnection {
             ReasoningDialect.OPENROUTER -> listOf(ThinkingEffort.OFF, ThinkingEffort.MINIMAL, ThinkingEffort.LOW, ThinkingEffort.MEDIUM, ThinkingEffort.HIGH, ThinkingEffort.XHIGH)
         }
         val toProbe = when {
+            current.customReasoning -> candidates
             selected.reasoning == ReasoningSupport.UNSUPPORTED -> emptyList()
             selected.thinkingEfforts != null -> candidates.filter { it == ThinkingEffort.OFF }
             else -> candidates

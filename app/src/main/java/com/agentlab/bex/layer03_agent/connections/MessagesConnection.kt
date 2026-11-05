@@ -35,6 +35,7 @@ class MessagesConnection : JsonProtocolConnection() {
             request.tools.forEach { tool -> put(JSONObject().put("name", tool.name).put("description", tool.description)
                 .put("input_schema", JSONObject(tool.parameters))) }
         }).put("tool_choice", JSONObject().put("type", if (request.finishWithoutTools) "none" else "auto"))
+        ReasoningParameters.apply(body, profile, request.settings.thinking)
         val json = if (request.onProgress != null) StreamingRequest.execute(profile, "/messages", body, request.onProgress)
             else requestJson(profile, "/messages", body)
         val content = json.getJSONArray("content")

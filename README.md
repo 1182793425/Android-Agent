@@ -195,6 +195,7 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 .
 ├─ app/
 │  ├─ build.gradle.kts               应用标识、SDK 与构建配置
+│  ├─ src/test/                     JVM 回归测试（并发、模型绑定、工作空间边界）
 │  └─ src/main/
 │     ├─ AndroidManifest.xml         组件、入口、图标与权限
 │     ├─ java/com/agentlab/bex/
@@ -224,9 +225,9 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 
 ### 主要代码入口
 
-- `layer01_execution/BexApplication.kt` 组装运行时；`MainActivity.kt` 托管 Compose、语言与显示模式；`ExecutionRuntime.kt` 协调对话、设置及持久化。
+- `layer01_execution/BexApplication.kt` 组装运行时；`MainActivity.kt` 托管 Compose、语言与显示模式；`ExecutionRuntime.kt` 按会话持有独立任务、失败状态和流式 StateFlow，协调设置及持久化。
 - `layer02_ui/BexApp.kt` 管理聊天、侧栏和设置层级；`chat/` 拆分输入、时间线、工具状态与 Markdown；`settings/` 管理连接、能力、技能和外观，`WebSearchManagementScreen.kt` 管理搜索来源列表与编辑器。
-- `layer03_agent/AgentGateway.kt` 运行工具循环；`connections/` 按协议适配；`prompt/` 集中管理系统提示。
+- `layer03_agent/AgentGateway.kt` 运行工具循环；`connections/` 按协议适配；`prompt/` 集中管理系统提示；`protocol/ReasoningParameters.kt` 校验并编码声明式思考参数。
 - `layer04_agent_tools/AgentTool.kt` 定义能力契约；`ToolRegistry.kt` 管理调用生命周期；`CapabilityCatalog.kt` 将配置转换为能力对象。
 - `layer07_storage/ChatStorage.kt` 保存会话；`AiSettingsStorage.kt` 保存加密配置。资源和构建配置职责见上表。
 
@@ -244,7 +245,7 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 
 | 目录 | 职责 |
 | --- | --- |
-| `layer01_execution/` | 应用组装、任务调度与状态发布 |
+| `layer01_execution/` | 应用组装、按会话隔离任务、取消及状态发布 |
 | `layer02_ui/` | 聊天、设置与通用组件 |
 | `layer03_agent/` | Agent Loop、对话协议与系统提示 |
 | `layer04_agent_tools/` | MCP、函数调用、Skill 的注册、执行与进度管理 |
@@ -258,6 +259,22 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 - `AgentGateway` 按对话协议选择适配器，通过 `ToolRegistry` 发现和调用本轮能力；Loop 不判断具体厂商、工具类型或用户配置。
 - 工具实现放 `layer04_agent_tools/capabilities/`；Android 系统操作委托 `layer05_androidapi/`。单项能力的辅助逻辑留在其 `src/`，真正共用的模型和封装放公共层。
 - 数据库访问集中在存储层，由执行层协调；其他层通过接口调用，不自行持有数据库连接。
+
+会话执行与文件边界：
+
+```mermaid
+flowchart LR
+  UI[当前会话 UI] --> Runtime[ExecutionRuntime]
+  Runtime --> A[会话 A Job / StateFlow]
+  Runtime --> B[会话 B Job / StateFlow]
+  A --> Gateway[AgentGateway / 协议适配器]
+  B --> Gateway
+  Gateway --> Registry[每轮独立 ToolRegistry]
+  Registry --> Context[ToolContext / conversationId]
+  Context --> Policy[WorkspaceCommandPolicy]
+  Policy --> Workspace[files/workspaces/会话 ID]
+  Registry --> Skill[SkillRepository / 加密设置仓库]
+```
 
 ### 任务入口与状态职责
 
@@ -280,25 +297,27 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 | 功能 | 支持范围 |
 | --- | --- |
 | 模型连接 | Chat Completions、Responses、Anthropic Messages；按协议适配，支持流式输出 |
-| 对话 | 多会话、本地历史、Markdown、思考折叠、停止与重试；默认结果优先、简短准确 |
+| 对话 | 多会话并行、本地历史、Markdown、思考折叠、停止后重试或发送新消息；默认结果优先、简短准确 |
 | 工具状态 | 显示当前工具、执行阶段、进度、耗时和结果 |
 | 网页搜索 | DeepSeek 搜索与网页读取，独立管理官方/自定义兼容来源，测试搜索后保存，聊天输入区一键启停 |
-| 安卓命令行 | 以应用自身 UID 执行 Shell，具有超时与输出限制，不等同于 ADB 或 Root |
+| 安卓命令行 | 在会话 workspace 内执行受限文件命令，具有路径校验、超时与输出限制，不等同于任意 Shell、ADB 或 Root |
 | 能力管理 | 内建函数启停、HTTPS MCP 服务接入、文本技能管理；内建创建/删除技能工具 |
 | 界面设置 | 中文/英文、跟随系统/明亮/暗黑模式、统一外观参数与模型图标 |
 
-MCP 当前不支持 stdio、OAuth 或旧版 SSE 传输；技能当前为文本步骤，不安装脚本包。完整回答才会保存，停止或断流后可重试未完成的一轮。
+MCP 当前不支持 stdio、OAuth 或旧版 SSE 传输；技能当前为文本步骤，不安装脚本包。完整回答才会保存，停止或断流后可重试未完成的一轮，也可保留原问题并追加新消息。
+
+源码与 JVM 测试不能证明实机流畅度；仍需开发者采样长对话、并行工具及页面切换的帧时间与内存。验证命令：`./gradlew.bat :app:testDebugUnitTest :app:assembleDebug`。宿主不支持创建符号链接时对应测试跳过，Android 路径与系统命令行为需实机验证。
 
 ### 开始使用
 
 1. 在“设置 → 模型 → 模型管理”添加连接：填写名称、选择提供商、输入 API Key，测试并保存。协议、地址等选项在“高级设置”中。
 2. 在聊天输入区选择连接和模型，发送任务。
-3. 需要网页搜索时，先在“能力管理 → 网页搜索与读取配置”的搜索模型管理中添加来源并通过搜索测试、保存，再开启输入区的“网页搜索”。API 调用可能产生服务商费用。
+3. 需要网页搜索时，先在“能力管理 → 网页搜索与读取配置”的网页服务管理中添加来源并通过搜索测试、保存，再开启输入区的“网页搜索”。API 调用可能产生服务商费用。
 4. 在“能力管理”启停工具或添加 MCP 服务；“技能 → 管理技能”统一管理手动添加和对话创建的技能。函数调用只能由开发者通过代码添加。
 
-搜索模型管理沿用连接表单：名称、提供商、API Key、测试与底部保存，地址和超时在高级设置中。当前仅支持 DeepSeek 官方及兼容其独立 `/v1/tools/search`、`/v1/tools/fetch` 接口的自定义 HTTPS 来源，不根据聊天生成模型 ID 推断搜索能力。实际搜索测试成功后才能新增或更改来源；改地址、密钥、超时会使测试失效。测试仅验证搜索，不代表读取接口已实测。旧网页密钥迁移为待测试来源。来源目录和当前选择随现有设置加密保存，启停仍仅由聊天按钮控制。
+网页服务管理沿用连接表单：名称、提供商、API Key、测试与底部保存，地址和超时在高级设置中。当前仅支持 DeepSeek 官方及兼容其独立 `/v1/tools/search`、`/v1/tools/fetch` 接口的自定义 HTTPS 来源，不根据聊天生成模型 ID 推断搜索能力。实际搜索测试成功后才能新增或更改来源；改地址、密钥、超时会使测试失效。测试仅验证搜索，不代表读取接口已实测。旧网页密钥迁移为待测试来源。来源目录和当前选择随现有设置加密保存，启停仍仅由聊天按钮控制。
 
-会话保存在本机 SQLite，连接凭据通过 Android Keystore 加密保存。能力开关从下一轮对话生效。
+每个会话独立持有回复任务、临时输出、错误及停止操作；A 进行时可在 B 发起对话。同会话仍串行执行，停止需等待本轮资源清理后才能再次发送。各轮冻结自己的模型和工具配置。会话保存在本机 SQLite，连接凭据通过 Android Keystore 加密保存。能力开关从下一轮对话生效。
 
 ### 一轮对话
 
@@ -331,7 +350,7 @@ Markdown 支持常用段落、标题、列表、引用、代码、简单表格�
 
 ### 系统提示
 
-对话发送后立即显示“正在连接...”，请求被服务端接受后进入思考等待，随后显示模型实际公开的思考或正文；未公开推理时不伪造思考内容。思考与工具详情默认收起，不因状态更新自动展开；只有用户点击后才解析和组合详情。收起的历史过程不为内部节点创建组合，仅索引最终正文。流式列表以分组边界索引复用历史行，避免每个分片复制整份行数组；过程标题不持有增长中的正文。页面隐藏或查看其他会话时不消费无关高频输出，重新显示时读取最新快照。Markdown 只投递变化目标，后台解析后按显示帧发布；流式正文和历史行不做逐行位移动画，避免与跟随滚动干扰。过程入口按文字与箭头的实际高度排版，不套用工具栏按钮的最小触控高度；行间距由时间线统一提供。进行中的入口文字采用从左到右的扫光，状态原地淡入并轻微位移，右箭头旋转为下箭头。思考、正文与工具节点按 SSE 已提供事件及 Agent Loop 实际调用顺序插入；展开节点查看思考或脱敏操作。完成后默认全部收起为“用时…分钟…秒”，最终答案保留在外，展开可回看过程与工具结果。只有活动且可交互的状态启动扫光，历史不计时、不启动无限动画。`ConversationTraceNode` 和总耗时随完整消息保存，不保存协议续接；旧记录不推断精确顺序和耗时。底部不再渲染“网络来源”栏，网页证据仍保存在消息中供后续请求使用。
+对话发送后立即显示“正在连接...”，请求被服务端接受后进入思考等待，随后显示模型实际公开的思考或正文；未公开推理时不伪造思考内容。思考与工具详情默认收起，不因状态更新自动展开；只有用户点击后才解析和组合详情。收起的历史过程不为内部节点创建组合，仅索引最终正文。流式列表缓存已完成且收起的历史行，代码高亮按正文和主题缓存，解析历史缓存同时限制 128 项与约 100 万字符。会话切换直接恢复对应草稿与滚动位置，不先清空内容再淡入。流式列表以分组边界索引复用历史行，避免每个分片复制整份行数组；过程标题不持有增长中的正文。页面隐藏或查看其他会话时不消费无关高频输出，重新显示时读取最新快照。Markdown 只投递变化目标，后台解析后按显示帧发布；流式正文和历史行不做逐行位移动画，避免与跟随滚动干扰。过程入口按文字与箭头的实际高度排版，不套用工具栏按钮的最小触控高度；行间距由时间线统一提供。进行中的入口文字采用从左到右的扫光，状态原地淡入并轻微位移，右箭头旋转为下箭头。思考、正文与工具节点按 SSE 已提供事件及 Agent Loop 实际调用顺序插入；展开节点查看思考或脱敏操作。完成后默认全部收起为“用时…分钟…秒”，最终答案保留在外，展开可回看过程与工具结果。只有活动且可交互的状态启动扫光，历史不计时、不启动无限动画。`ConversationTraceNode` 和总耗时随完整消息保存，不保存协议续接；旧记录不推断精确顺序和耗时。底部不再渲染“网络来源”栏，网页证据仍保存在消息中供后续请求使用。
 
 `layer03_agent/prompt/AgentPromptBuilder.kt` 将稳定规则与本轮模型、日期和时区分开，不在前缀写每秒变化的精确时间戳。只按任务做必要的有界检查，不假设 Root、ADB、GUI 或浏览器登录状态。
 
@@ -340,6 +359,8 @@ Markdown 支持常用段落、标题、列表、引用、代码、简单表格�
 渲染与提示设计参考了本机 Eta 的 `ChatMessageItem`、`StreamingMarkdownState`、`AgentToolActivity` 和 `AgentPromptBuilder`；在 BEX 中独立实现，未复制应用源码或引入其 UI 框架。
 
 ### 数据保存
+
+正式消息以稳定 ID 追加且不可变；保存只写新增正文、删除已移除消息，并更新会话顺序与选择，不再因每次发送或选择模型而重写全部历史。
 
 - SQLite 保存会话、网页证据、规范工具交换及安全的工具终态。消息按 32768 字符分块，避开 UTF-16 代理对边界；数据库 v2 的消息分块与 v3 的会话模型选择迁移在事务中完成。
 - 凭据和配置使用 Android Keystore / AES-GCM 加密保存。流式草稿不落库，协议私有续接对象仅在本轮内存使用。
@@ -394,13 +415,13 @@ ProviderPresets 只保存厂商的默认地址、协议和可选思考参数格�
 
 Responses 使用 store=false，当前轮续接完整 output 及加密推理项。Messages 当前轮续接完整 content 块，以保留工具调用和推理签名。AiReply.continuation → 当前轮 ToolExchange.continuation 仅存在于执行内存；最终消息清除此字段，数据库序列化不保存它。切换协议或模型时只重新编码规范文本和已有证据，不注入其他协议私有对象。
 
-Chat Completions 的思考扩展由 ReasoningDialect 控制。DeepSeek 格式的 reasoning_content 回传属于该协议扩展，不是单独的厂商适配器。三种协议的流式事件由 connections/streaming/ 下的聚合器处理，AiRequest.onProgress 上报当前请求累计文本与思考，AiReply 仍表示通过协议校验的完整结果。
+预设仅提供初始值，协议、地址、模型 ID 与思考参数独立配置，不按模型名称猜测路由。高级设置可填写开启/关闭思考的 JSON 参数对象（各最多 4096 字符、8 层、16 个顶层键），覆盖预设编码；禁止覆盖消息、模型、工具和流式字段，参数随连接加密保存并参与目录指纹。留空沿用预设，填写 `{}` 表示不发送对应参数。手工模型 ID 与远端目录取并集，选择模型不自动发起付费探测。Chat Completions 的预设思考扩展由 ReasoningDialect 控制。历史统一投影为规范文本与工具证据，不再按厂商名决定历史工具回放。当前轮 DeepSeek 格式的 reasoning_content 回传属于该协议扩展，不是单独的厂商适配器。三种协议的流式事件由 connections/streaming/ 下的聚合器处理，AiRequest.onProgress 上报当前请求累计文本与思考，AiReply 仍表示通过协议校验的完整结果。
 
 Chat Completions 按 index 聚合 tool_calls，接收 [DONE] 后校验 finish_reason；Responses 展示文本增量，以 response.completed 中的完整 output 保留函数参数与加密推理项；Messages 按内容块聚合文本、思考、签名和工具 JSON，在 message_stop 后校验 stop_reason。未完整结束的响应不会执行工具。
 
-ExecutionRuntime 使用合并通道按约 16 毫秒将快照发布到所属会话的临时输出，不积压 token 事件。正常结束后用同一消息 ID 替换为正式回答并保存；停止、断流或错误清除临时输出，保留用户消息供重试，不保存或重新发送不完整回答。传输取消立即关闭 HTTP 连接，不自动降级或重试。
+ExecutionRuntime 使用合并通道按约 50 毫秒将快照发布到所属会话的临时输出，不积压 token 事件。正常结束后用同一消息 ID 替换为正式回答并保存；停止、断流或错误清除临时输出，保留用户消息供重试，不保存或重新发送不完整回答。传输取消立即关闭 HTTP 连接，不自动降级或重试。
 
-AgentProgress 同时承载本轮阶段和累计 ToolExecutionStatus 列表，Loop 仅转发工具注册表的统一状态，不识别具体能力。执行层以独立 liveState 向聊天时间线发布高频文字和工具状态，不驱动设置页和输入区刷新。网络累计正文快照与执行层合并发布的最小间隔约 16 毫秒，后台解析仍合并过时目标；这不是逐字动画，也不保证每帧都会收到服务端增量。完整回答的安全工具终态通过 ChatMessage.toolExecutions 保存，不进入模型请求或协议续接对象。
+AgentProgress 同时承载本轮阶段和累计 ToolExecutionStatus 列表，Loop 仅转发工具注册表的统一状态，不识别具体能力。执行层以独立 liveState 向聊天时间线发布高频文字和工具状态，不驱动设置页和输入区刷新。网络快照与执行层合并发布解耦，执行层最小间隔约 50 毫秒，后台解析仍合并过时目标；这不是逐字动画，也不保证每帧都会收到服务端增量。完整回答的安全工具终态通过 ChatMessage.toolExecutions 保存，不进入模型请求或协议续接对象。
 
 系统前置提示统一由 prompt/AgentPromptBuilder 生成，稳定规则与本轮模型、日期/时区分开；要求只按任务做有界检查、根据实际工具结果判断是否成功，不假设本项目没有的 Root/GUI 等能力，也不重复用正文播报界面已有的工具进度。
 
@@ -437,7 +458,8 @@ layer04_agent_tools/
 │  └─ SkillTool.kt
 └─ capabilities/               能力目录
    ├─ commandline/
-   │  └─ CommandLine.kt        安卓本机命令行，系统执行委托给 CommandLineApi
+   │  ├─ CommandLine.kt        会话工作空间命令入口，系统执行委托给 CommandLineApi
+   │  └─ src/WorkspaceCommandPolicy.kt  命令语法、路径边界与参数编译
    ├─ skillmanagement/          内建技能创建与删除函数
    │  ├─ SkillManagement.kt
    │  └─ src/                   执行层实现的技能存储接口
@@ -474,7 +496,11 @@ WebSearch 一次提供 web_search 和 web_fetch 两个操作，厂商选择和�
 
 新增能力遵循同样结构：capabilities/能力名/入口类.kt + capabilities/能力名/src/辅助文件。源码注释使用中文。完整规范见 [AGENTS.md](AGENTS.md)。
 
-CommandLine 实现 FunctionCallTool，暴露 android_shell；参数校验放在能力入口，系统进程执行放在 layer05_androidapi/CommandLineApi。此能力可能修改文件，禁止缓存结果。
+CommandLine 实现 FunctionCallTool，暴露 android_shell；参数校验放在能力入口，系统进程执行放在 layer05_androidapi/CommandLineApi。每个对话首次调用时创建 `files/workspaces/<conversationId>`，默认工作目录、HOME、TMPDIR 都指向该空间；工作目录允许选其子目录。技能与密钥仍由独立加密设置仓库管理，不在 workspace 下。旧应用目录中的任务文件不自动迁移，删除聊天暂保留 workspace 文件以免误删产物。
+
+仅修改 cwd 无法隔离同 UID Shell，因此 WorkspaceCommandPolicy 只编译 pwd、ls、cat、echo、printf、mkdir、touch、rm、cp、mv、wc 及有限选项，支持引号、&&、>、>>；所有路径归一化并检查空间边界，拒绝符号链接、根目录删除和隐式目录复制目标。cp/mv 仅支持单文件和明确目标文件名。不执行模型原始 Shell、脚本、管道、命令替换或任意程序。越界/未知命令明确失败，不自动降级放行。此能力可能修改文件，禁止缓存结果。
+
+这是一层受限命令执行策略，不是内核级 UID 隔离；不能防御应用之外已获得同 UID 权限的并发文件篡改。外部目录授权入口、任意程序的操作系统级沙箱以及 workspace 文件管理界面尚待实现，当前即使模型传入外部目录也拒绝执行。
 
 #### 超时与资源释放
 
@@ -495,7 +521,7 @@ CommandLine 实现 FunctionCallTool，暴露 android_shell；参数校验放在�
 
 #### 网页搜索与读取
 
-网页服务使用独立 `WebSearchConfig`，当前仅适配 DeepSeek，不随聊天模型切换；旧配置迁移已有 DeepSeek 凭据。启停仅由聊天输入区的“网页搜索”按钮控制，缺少密钥或函数调用分类关闭时明确提示不可用，能力管理页仅配置服务。按钮 busy 只锁定自身点击，开关在本机保存并从下一轮生效。
+网页服务使用独立 `WebSearchConfig`，适配器按 WebSearchSource.protocolId 注册（当前 deepseek_search），直接接收独立服务配置，不借用聊天 ModelProfile，不随聊天模型切换；旧配置迁移已有 DeepSeek 凭据。启停仅由聊天输入区的“网页搜索”按钮控制，缺少密钥或函数调用分类关闭时明确提示不可用，能力管理页仅配置服务。按钮 busy 只锁定自身点击，开关在本机保存并从下一轮生效。
 
 `web_search` / `web_fetch` 使用官方独立接口，不依赖 Responses 原生托管工具。密钥不传给目标网页或重定向地址；每次搜索最多 5 条结果，API 响应最多读取 200 万字符，单页正文最多 16000 字符、每条摘要最多 2500 字符，截取明确标注。只限制新取得的外部资料，不静默裁剪用户历史。仅可安全复用的同轮只读结果允许缓存，失败不缓存。
 
@@ -648,7 +674,7 @@ create_skill 接收名称、说明、Markdown 正文及可选调用名，delete_
 - `BexDropdown` 是统一的服务商/模型选择器：锚点等宽 Popup，不把选项插入表单流，复用 `BexInputMenu`、`BexMotion.menu` 与 `BexShapes`。长列表通过带稳定 key 的 LazyColumn 按需组合，选中项重复点击不触发选择回调；页面退出关闭浮层。
 - `BexPageOverlay(keepComposed = true)` 支持预先组合并保留编辑页，隐藏时屏蔽焦点/无障碍，仍在绘制阶段读取动画进度。`onOpened` 表示进入过渡真正结束；不要在动画第一帧创建大型表单或重置滚动。
 - `BexRetainedPage` 只在完全被上层覆盖时跳过底页绘制，保留其组合/列表状态；上层开始退出就恢复绘制，避免返回时空白。
-- 模型管理与搜索模型管理统一使用 `SettingsListFrame`：顶部选择器、带图标和地址的连接列表、说明与错误提示，底部固定纯文字主按钮；列表间距和内容对齐复用统一框架。
+- 模型管理与网页服务管理统一使用 `SettingsListFrame`：顶部选择器、带图标和地址的连接列表、说明与错误提示，底部固定纯文字主按钮；列表间距和内容对齐复用统一框架。
 - 设置底部操作通过 `SettingsListFrame.footer` 固定承载；连接保存为底部主按钮；仅编辑已有连接时展示删除，测试为内容区中性次按钮。
 
 选择器等宽约束：`BexDropdown` 自己持有标题、可见外框和浮层锚点；锚点宽度在内容内缩之前读取，浮层复用同一宽度。页面不得再用带内边距的 `SettingsGroup` 等外框包裹选择器，否则外框与菜单会相差两侧内缩宽度。

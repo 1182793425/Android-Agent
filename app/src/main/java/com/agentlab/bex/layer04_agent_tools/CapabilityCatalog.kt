@@ -23,10 +23,10 @@ object CapabilityCatalog {
     suspend fun inspectWebSource(source: WebSearchSource, settings: AiSettings) {
         require(source.timeoutMs in 100..60_000 && source.name.isNotBlank() && source.name.length <= 128)
         val provider = com.agentlab.bex.layer04_agent_tools.capabilities.websearch.src.DeepSeekWebSearchProvider()
-        require(provider.supports(source.profile()))
+        require(provider.supports(source))
         val context = ToolContext(settings)
         try {
-            val evidence = withTimeout(source.timeoutMs) { provider.search(source.profile(), "DeepSeek", 1, context) }
+            val evidence = withTimeout(source.timeoutMs) { provider.search(source, "DeepSeek", 1, context) }
             require(evidence.sources.isNotEmpty())
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { check(context.releaseResources()) }

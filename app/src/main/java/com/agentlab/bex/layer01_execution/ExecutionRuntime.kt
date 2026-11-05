@@ -26,13 +26,14 @@ class ExecutionRuntime(
     private val settingsLock = Mutex()
     private var inspectionJob: Job? = null
     private var capabilityInspectionJob: Job? = null
-    private var replyJob: Job? = null
+    private val replyJobs = mutableMapOf<String, Job>()
+    private val liveConversations = mutableMapOf<String, MutableStateFlow<ChatLiveSnapshot>>()
     val presets get() = agent.presets
     val protocols get() = agent.protocols
     private val mutable = MutableStateFlow(ChatSnapshot(settings = AiSettings(themeMode = settingsStore.startupThemeMode())))
     val state = mutable.asStateFlow()
-    private val mutableLive = MutableStateFlow(ChatLiveSnapshot())
-    val liveState = mutableLive.asStateFlow()
+    fun liveState(id: String): kotlinx.coroutines.flow.StateFlow<ChatLiveSnapshot> =
+        liveConversations.getOrPut(id) { MutableStateFlow(ChatLiveSnapshot()) }
     init { reload() }
     fun reload() {
         if (mutable.value.ready) return
@@ -80,10 +81,12 @@ class ExecutionRuntime(
         saveHistory()
     }
     fun delete(id: String) {
-        if (!mutable.value.ready || mutable.value.busyId == id) return
+        if (!mutable.value.ready || id in mutable.value.busyIds) return
         val remaining = mutable.value.conversations.filterNot { it.id == id }.ifEmpty { listOf(Conversation(selection = mutable.value.settings.conversationSelection())) }
         mutable.value = mutable.value.copy(conversations = remaining,
             activeId = if (mutable.value.activeId == id) remaining.first().id else mutable.value.activeId)
+        liveConversations.remove(id)
+        mutable.value = mutable.value.copy(conversationFailures = mutable.value.conversationFailures - id)
         saveHistory()
     }
     private fun saveHistory() {
@@ -377,7 +380,6 @@ class ExecutionRuntime(
         val model = settings.modelsForConnection(connection).firstOrNull { it.id == modelId } ?: return
         val selected = settings.selectProfile(settings.profiles.map { if (it.id == connectionId) it.withModel(model) else it }, connectionId)
         saveConversationSelection(selected.conversationSelection())
-        if (model.checkedAt == 0L) inspectProfile(connection.withModel(model), InspectionAction.REASONING, java.util.UUID.randomUUID().toString())
     }
     fun setDefaultModel(connectionId: String, modelId: String) {
         val settings = mutable.value.settings
@@ -427,7 +429,7 @@ class ExecutionRuntime(
             try {
                 var result = agent.inspect(profile, action, token)
                 if (result.models.isNotEmpty() || result.selectedModel?.checkedAt?.let { it > 0L } == true) {
-                    // Persist successful discovery before publishing success, including unsaved new profiles.
+                    // 发布成功之前保存发现结果，包括尚未保存的连接草稿。
                     withContext(NonCancellable) {
                         settingsLock.withLock {
                             val latest = mutable.value.settings
@@ -472,37 +474,37 @@ class ExecutionRuntime(
     fun send(text: String) {
         val current = mutable.value
         val active = current.active ?: return
-        if (!current.ready || current.busyId != null || text.isBlank()) return
+        if (!current.ready || active.id in current.busyIds || text.isBlank()) return
         if (current.settings.forConversation(active).apiKey.isBlank()) { mutable.value = current.copy(failure = ChatFailure.CONFIGURATION); return }
-        // 失败的用户消息保留原位，必须重试该轮，不能堆叠未回答的问题。
-        if (active.messages.lastOrNull()?.role == ChatRole.USER) return
         start(active.copy(messages = active.messages + ChatMessage(role = ChatRole.USER, text = text.trim())))
     }
     fun retry() {
         val active = mutable.value.active ?: return
-        if (mutable.value.busyId == null && active.messages.lastOrNull()?.role == ChatRole.USER) start(active)
+        if (active.id !in mutable.value.busyIds && active.messages.lastOrNull()?.role == ChatRole.USER) start(active)
     }
     private fun start(chat: Conversation) {
         val startedAt = System.nanoTime()
         val settings = mutable.value.settings.forConversation(chat)
         val messageId = java.util.UUID.randomUUID().toString()
+        val mutableLive = liveConversations.getOrPut(chat.id) { MutableStateFlow(ChatLiveSnapshot()) }
         mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId))
         mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) chat else it },
-            busyId = chat.id, failure = null, failedId = null)
-        replyJob = scope.launch {
+            busyIds = mutable.value.busyIds + chat.id, failure = null, failedId = null,
+            conversationFailures = mutable.value.conversationFailures - chat.id)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             // IO 线程只投递快照；主线程合并更新，限制重组频率且不积压 token 事件。
             val progress = Channel<AgentProgress>(Channel.CONFLATED)
             val latest = java.util.concurrent.atomic.AtomicReference<AgentProgress?>()
             val renderer = launch {
                 for (update in progress) {
-                    if (mutable.value.busyId == chat.id) mutableLive.value = ChatLiveSnapshot(
+                    if (chat.id in mutable.value.busyIds) mutableLive.value = ChatLiveSnapshot(
                         ConversationExecutionStatus(chat.id, messageId, update.phase, update.tools), update.message)
-                    delay(16)
+                    delay(50)
                 }
             }
             try {
                 try { persist(mutable.value.conversations) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
-                val reply = agent.reply(chat.messages, settings, messageId) { latest.set(it); progress.trySend(it) }
+                val reply = agent.reply(chat.messages, settings, messageId, conversationId = chat.id) { latest.set(it); progress.trySend(it) }
                     .copy(durationMs = (System.nanoTime() - startedAt) / 1_000_000)
                 renderer.cancelAndJoin()
                 val updated = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + reply) else it }
@@ -520,18 +522,23 @@ class ExecutionRuntime(
             } catch (e: Exception) {
                 mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
                     ConversationPhase.FAILED, latest.get()?.tools.orEmpty()))
-                mutable.value = mutable.value.copy(failure = (e as? AiException)?.failure ?: ChatFailure.RESPONSE, failedId = chat.id)
+                mutable.value = mutable.value.copy(conversationFailures = mutable.value.conversationFailures +
+                    (chat.id to ((e as? AiException)?.failure ?: ChatFailure.RESPONSE)))
             } finally {
                 progress.close(); renderer.cancel()
                 mutableLive.value = mutableLive.value.copy(message = null)
-                mutable.value = mutable.value.copy(busyId = null)
-                replyJob = null
+                mutable.value = mutable.value.copy(busyIds = mutable.value.busyIds - chat.id)
+                replyJobs.remove(chat.id)
             }
         }
+        replyJobs[chat.id] = job
+        job.start()
     }
     /** 取消当前轮会立即关闭网络连接，保留用户消息供重试，不保存不完整回答。 */
     fun stopReply() {
-        replyJob?.cancel()
+        val id = mutable.value.activeId ?: return
+        replyJobs[id]?.cancel()
+        val mutableLive = liveConversations[id] ?: return
         val current = mutableLive.value.executionStatus ?: return
         mutableLive.value = ChatLiveSnapshot(current.copy(phase = ConversationPhase.CANCELLED,
             tools = current.tools.map { if (it.active) it.copy(phase = ToolExecutionPhase.RELEASING) else it }))

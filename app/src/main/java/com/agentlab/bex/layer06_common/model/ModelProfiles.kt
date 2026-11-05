@@ -20,7 +20,11 @@ data class ModelProfile(
     val anthropicVersion: String = "2023-06-01",
     /** 空值为自动匹配，generic 为通用图标；仅影响展示，不参与连接指纹。 */
     val logoKey: String = "",
+    val reasoningOn: String = "",
+    val reasoningOff: String = "",
 )
+val ModelProfile.customReasoning: Boolean get() = reasoningOn.isNotBlank() || reasoningOff.isNotBlank()
+
 data class ProviderPreset(val id: String, val name: String, val baseUrl: String, val dialect: ReasoningDialect,
     val protocol: ConversationProtocol = ConversationProtocol.OPENAI_CHAT_COMPLETIONS)
 data class RemoteModel(val id: String, val reasoning: ReasoningSupport = ReasoningSupport.UNKNOWN,
@@ -39,12 +43,13 @@ fun AiSettings.selectProfile(list: List<ModelProfile>, selected: String?): AiSet
     val selected = copy(profiles = connections, selectedProfileId = profile?.id,
         provider = profile?.providerId ?: "", model = profile?.model ?: "", apiKey = profile?.apiKey ?: "",
         configuredModels = list.map { it.model },
-        thinking = if (profile?.reasoning == ReasoningSupport.UNSUPPORTED) ThinkingEffort.OFF else thinking)
+        thinking = if (profile?.reasoning == ReasoningSupport.UNSUPPORTED && !profile.customReasoning) ThinkingEffort.OFF else thinking)
     return if (selected.thinking in selected.thinkingOptions()) selected else selected.copy(thinking = selected.thinkingOptions().first())
 }
 
 fun AiSettings.thinkingOptions(): List<ThinkingEffort> {
     val profile = profiles.firstOrNull { it.id == selectedProfileId } ?: return listOf(ThinkingEffort.OFF)
+    if (profile.customReasoning) return listOf(ThinkingEffort.OFF, ThinkingEffort.ON)
     profile.thinkingEfforts?.takeIf { it.isNotEmpty() }?.let { return it }
     return listOf(ThinkingEffort.OFF)
 }
@@ -53,7 +58,8 @@ fun AiSettings.thinkingOptions(): List<ThinkingEffort> {
 data class ModelCatalog(val connectionKey: String, val models: List<RemoteModel>, val updatedAt: Long)
 fun ModelProfile.catalogKey(): String {
     val identity = listOf(providerId.trim(), baseUrl.trim().trimEnd('/'), apiKey.trim(), protocol.name, dialect.name,
-        if (protocol == ConversationProtocol.ANTHROPIC_MESSAGES) anthropicVersion else "").joinToString("\u0000")
+        if (protocol == ConversationProtocol.ANTHROPIC_MESSAGES) anthropicVersion else "").joinToString("\u0000") +
+        (if (customReasoning) "\u0000" + reasoningOn + "\u0000" + reasoningOff else "")
     return java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 }
@@ -66,7 +72,10 @@ fun ModelProfile.withModel(model: RemoteModel): ModelProfile = copy(model = mode
 fun ModelProfile.connectionName(): String = name.takeIf { it.isNotBlank() } ?: providerId
 fun AiSettings.modelsForConnection(connection: ModelProfile): List<RemoteModel> {
     val models = cachedModels(connection)
-    return if (models.isNotEmpty()) models else connection.model.takeIf { it.isNotBlank() }?.let {
+    return if (models.isNotEmpty()) {
+        if (connection.model.isBlank() || models.any { it.id == connection.model }) models
+        else models + RemoteModel(connection.model)
+    } else connection.model.takeIf { it.isNotBlank() }?.let {
         listOf(RemoteModel(it, connection.reasoning, connection.capabilitySource, connection.thinkingEfforts, connection.explicitOff))
     }.orEmpty()
 }

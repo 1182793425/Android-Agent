@@ -50,7 +50,7 @@ class AiSettingsStorage(context: Context) {
                     }, item.optBoolean("explicitOff", false),
                     runCatching { ConversationProtocol.valueOf(item.optString("protocol", "OPENAI_CHAT_COMPLETIONS")) }
                         .getOrDefault(ConversationProtocol.OPENAI_CHAT_COMPLETIONS),
-                    item.optString("anthropicVersion", "2023-06-01"), item.optString("logoKey"))
+                    item.optString("anthropicVersion", "2023-06-01"), item.optString("logoKey"), item.optString("reasoningOn"), item.optString("reasoningOff"))
             }
             val appearance = json.optJSONObject("appearance") ?: JSONObject()
             return CapabilitySettingsJson.read(json, AiSettings(language = UiLanguage.valueOf(json.optString("language", "CN")),
@@ -85,7 +85,7 @@ class AiSettingsStorage(context: Context) {
                 .put("baseUrl", profile.baseUrl).put("apiKey", profile.apiKey).put("model", profile.model)
                 .put("dialect", profile.dialect.name).put("reasoning", profile.reasoning.name)
                 .put("protocol", profile.protocol.name).put("anthropicVersion", profile.anthropicVersion)
-                .put("logoKey", profile.logoKey)
+                .put("logoKey", profile.logoKey).put("reasoningOn", profile.reasoningOn).put("reasoningOff", profile.reasoningOff)
                 .put("capabilitySource", profile.capabilitySource.name).put("explicitOff", profile.explicitOff).apply {
                     profile.thinkingEfforts?.let { put("thinkingEfforts", JSONArray(it.map { level -> level.name })) }
                 })

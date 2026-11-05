@@ -26,6 +26,7 @@ class CommandLineApi(private val homeDirectory: File) {
         command: String,
         workingDirectory: String?,
         timeoutMs: Long,
+        home: File = homeDirectory,
         onOutputBytes: (Long) -> Unit = {},
         registerResource: (AutoCloseable) -> Unit = {},
     ): Result = withContext(Dispatchers.IO) {
@@ -35,7 +36,7 @@ class CommandLineApi(private val homeDirectory: File) {
         require(directory.isAbsolute && directory.isDirectory) { "工作目录不存在" }
         val process = ProcessBuilder("/system/bin/sh", "-c", command)
             .directory(directory)
-            .apply { environment()["HOME"] = homeDirectory.absolutePath }
+            .apply { environment()["HOME"] = home.absolutePath; environment()["TMPDIR"] = home.absolutePath }
             .start()
         val stdout = OutputCollector()
         val stderr = OutputCollector()

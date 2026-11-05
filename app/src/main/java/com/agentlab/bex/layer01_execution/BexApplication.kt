@@ -19,7 +19,7 @@ class BexApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val capabilities = listOf(
-            CommandLine(CommandLineApi(filesDir)),
+            CommandLine(CommandLineApi(filesDir), java.io.File(filesDir, "workspaces")),
             SkillManagement(object : SkillRepository {
                 override suspend fun createSkill(skill: CapabilityConfig) = runtime.createSkillFromAgent(skill)
                 override suspend fun deleteSkill(identifier: String) = runtime.deleteSkillFromAgent(identifier)

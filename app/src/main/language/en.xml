@@ -269,12 +269,12 @@
     <string name="skill_management_help">Manage manually added and conversation-created skills here. Individual switches apply to the next conversation turn.</string>
     <string name="skill_category_disabled">The Skills category is off. You can still manage skills; enabled skills become available when the category is turned on.</string>
     <string name="default_model">Default model for new chats</string>
-    <string name="search_model_management">Search model management</string>
-    <string name="add_search_model">Add search model</string>
-    <string name="edit_search_model">Edit search model</string>
-    <string name="no_search_models">No search models added</string>
-    <string name="selected_search_model">Current search model</string>
-    <string name="custom_deepseek">Custom DeepSeek source</string>
+    <string name="search_model_management">Web services</string>
+    <string name="add_search_model">Add web service</string>
+    <string name="edit_search_model">Edit web service</string>
+    <string name="no_search_models">No web services added</string>
+    <string name="selected_search_model">Current web service</string>
+    <string name="custom_deepseek">Custom compatible service</string>
     <string name="test_search">Test search</string>
     <string name="search_testing">Testing search…</string>
     <string name="search_test_success">Search test passed</string>
@@ -293,4 +293,7 @@
     <string name="process_tool_label">%1$s: %2$s</string>
     <string name="process_details_unavailable">The model has not provided visible thinking, or this record has no saved action details.</string>
     <string name="process_unknown">status unknown</string>
+    <string name="reasoning_parameters_on">Thinking on parameters (JSON)</string>
+    <string name="reasoning_parameters_off">Thinking off parameters (JSON)</string>
+    <string name="reasoning_parameters_help">Optional. Overrides preset reasoning encoding. An empty object sends no parameters. Model, messages, tools and streaming fields are reserved.</string>
 </resources>

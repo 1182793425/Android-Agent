@@ -21,6 +21,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             ?: throw AiException(ChatFailure.CONFIGURATION)
     suspend fun reply(messages: List<ChatMessage>, settings: AiSettings,
         messageId: String = java.util.UUID.randomUUID().toString(),
+        conversationId: String? = null,
         onProgress: (AgentProgress) -> Unit = {}): ChatMessage = withContext(Dispatchers.Default) {
         if (settings.apiKey.isBlank() || settings.model.isBlank()) throw AiException(ChatFailure.CONFIGURATION)
         val profile = settings.profiles.firstOrNull { it.id == settings.selectedProfileId } ?: throw AiException(ChatFailure.CONFIGURATION)
@@ -47,7 +48,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning,
                 trace = committedTrace.toList() + currentTrace(includePending = true)), phase, statuses.values.toList()))
         }
-        val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings) { status ->
+        val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings, conversationId) { status ->
             synchronized(progressLock) {
                 statuses[status.callId] = status
                 phase = ConversationPhase.USING_TOOL

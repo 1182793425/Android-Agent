@@ -80,7 +80,7 @@ internal fun WebSearchSettingsPage(snapshot: ChatSnapshot, runtime: ExecutionRun
                 items(web.sources, key = { it.id }, contentType = { "source" }) { source ->
                     BexMenuItem(source.name, { open(source) }, subtitle = source.baseUrl,
                         enabled = active && !editing && !snapshot.savingSettings,
-                        leading = { BexModelLogo("deepseek") })
+                        leading = { BexModelLogo(if (source.baseUrl == "https://api.deepseek.com") "deepseek" else "custom") })
                 }
                 item(key = "help", contentType = "hint") { BexFormHint(stringResource(R.string.search_model_help)) }
                 snapshot.failure?.let { failure -> item(key = "failure", contentType = "status") {

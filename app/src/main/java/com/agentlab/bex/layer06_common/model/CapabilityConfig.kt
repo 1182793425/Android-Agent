@@ -10,9 +10,8 @@ data class WebSearchSource(
     val id: String = UUID.randomUUID().toString(), val name: String = "DeepSeek",
     val baseUrl: String = "https://api.deepseek.com", val apiKey: String = "",
     val timeoutMs: Long = 60_000, val tested: Boolean = false,
-) {
-    fun profile() = ModelProfile(providerId = "deepseek", baseUrl = baseUrl, apiKey = apiKey)
-}
+    val protocolId: String = "deepseek_search",
+)
 data class WebSearchConfig(val providerId: String = "deepseek", val apiKey: String = "", val timeoutMs: Long = 60_000,
     val sources: List<WebSearchSource> = emptyList(), val selectedId: String? = null) {
     val selected: WebSearchSource? get() = sources.firstOrNull { it.id == selectedId }

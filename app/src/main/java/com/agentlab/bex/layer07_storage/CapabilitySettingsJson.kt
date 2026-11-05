@@ -17,7 +17,7 @@ internal object CapabilitySettingsJson {
         val sources = if (sourceArray != null) (0 until sourceArray.length()).map { index ->
             val item = sourceArray.getJSONObject(index)
             WebSearchSource(item.getString("id"), item.getString("name"), item.getString("baseUrl"),
-                item.getString("apiKey"), item.optLong("timeoutMs", 60_000), item.optBoolean("tested"))
+                item.getString("apiKey"), item.optLong("timeoutMs", 60_000), item.optBoolean("tested"), item.optString("protocolId", "deepseek_search"))
         } else (web?.optString("apiKey") ?: legacyKey).takeIf { it.isNotBlank() }?.let {
             listOf(WebSearchSource(id = "legacy-deepseek", apiKey = it))
         }.orEmpty()
@@ -55,7 +55,7 @@ internal object CapabilitySettingsJson {
             .put("selectedId", settings.webSearch.selectedId ?: "")
             .put("sources", JSONArray().apply { settings.webSearch.sources.forEach { source ->
                 put(JSONObject().put("id", source.id).put("name", source.name).put("baseUrl", source.baseUrl)
-                    .put("apiKey", source.apiKey).put("timeoutMs", source.timeoutMs).put("tested", source.tested))
+                    .put("apiKey", source.apiKey).put("timeoutMs", source.timeoutMs).put("tested", source.tested).put("protocolId", source.protocolId))
             } }))
         .put("commandLineEnabled", settings.commandLineEnabled)
         .put("skillCreationEnabled", settings.skillCreationEnabled)

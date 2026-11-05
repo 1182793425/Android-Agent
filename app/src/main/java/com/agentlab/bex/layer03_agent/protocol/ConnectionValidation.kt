@@ -7,7 +7,7 @@ import java.net.URI
 object ConnectionValidation {
     fun valid(profile: ModelProfile, requireModel: Boolean = true): Boolean = runCatching {
         val uri = URI(profile.baseUrl)
-        uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null &&
+        ReasoningParameters.valid(profile) && uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null &&
             profile.baseUrl.none { it.isISOControl() } && profile.apiKey.isNotBlank() && profile.apiKey.none { it.isISOControl() } &&
             (!requireModel || profile.model.isNotBlank()) && profile.providerId.isNotBlank() &&
             (profile.protocol != ConversationProtocol.ANTHROPIC_MESSAGES || profile.anthropicVersion.matches(Regex("\\d{4}-\\d{2}-\\d{2}")))

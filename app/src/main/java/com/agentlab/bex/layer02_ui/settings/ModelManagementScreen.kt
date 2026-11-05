@@ -252,12 +252,7 @@ private fun LazyListScope.advancedConnectionFields(draft: ModelDraft, runtime: E
         BexDropdown(labels.getValue(profile.protocol), profile.protocol.name,
             runtime.protocols.map { BexChoice(it.id.name, labels.getValue(it.id)) }, { value ->
                 val protocol = ConversationProtocol.valueOf(value)
-                val dialect = when (protocol) {
-                    ConversationProtocol.OPENAI_CHAT_COMPLETIONS -> runtime.presets.firstOrNull { it.id == profile.providerId }?.dialect ?: ReasoningDialect.OPENAI
-                    ConversationProtocol.OPENAI_RESPONSES -> ReasoningDialect.OPENAI
-                    ConversationProtocol.ANTHROPIC_MESSAGES -> ReasoningDialect.NONE
-                }
-                draft.editConnection(profile.copy(protocol = protocol, dialect = dialect))
+                draft.editConnection(profile.copy(protocol = protocol))
             }, active = active, enabled = editable, title = stringResource(R.string.conversation_protocol),
             helper = stringResource(R.string.conversation_protocol_help))
     }
@@ -279,6 +274,14 @@ private fun LazyListScope.advancedConnectionFields(draft: ModelDraft, runtime: E
             ReasoningDialect.entries.map { BexChoice(it.name, labels.getValue(it)) },
             { draft.editConnection(profile.copy(dialect = ReasoningDialect.valueOf(it))) },
             active = active, enabled = editable, title = stringResource(R.string.reasoning_format))
+    }
+    item(key = "reasoning-on", contentType = "field") {
+        BexField(draft.profile.reasoningOn, { draft.editConnection(draft.profile.copy(reasoningOn = it)) },
+            stringResource(R.string.reasoning_parameters_on), enabled = editable, helper = stringResource(R.string.reasoning_parameters_help))
+    }
+    item(key = "reasoning-off", contentType = "field") {
+        BexField(draft.profile.reasoningOff, { draft.editConnection(draft.profile.copy(reasoningOff = it)) },
+            stringResource(R.string.reasoning_parameters_off), enabled = editable)
     }
     item(key = "test-model", contentType = "field") {
         BexField(draft.profile.model, draft::selectTestModel, stringResource(R.string.test_model_id), enabled = editable,

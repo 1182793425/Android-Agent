@@ -116,8 +116,15 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         val db = writableDatabase
         db.beginTransaction()
         try {
-            db.delete("chat_message_chunks", null, null)
-            db.delete("chat_messages", null, null)
+            // 已落盘消息不可变：只写新增消息，避免每次切换模型重写全部正文和工具输出。
+            val existing = db.rawQuery("SELECT id FROM chat_messages", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            val retained = conversations.flatMap { it.messages }.mapTo(hashSetOf()) { it.id }
+            (existing - retained).forEach { id ->
+                db.delete("chat_message_chunks", "message_id = ?", arrayOf(id))
+                db.delete("chat_messages", "id = ?", arrayOf(id))
+            }
             db.delete("conversations", null, null)
             conversations.forEachIndexed { position, chat ->
                 db.insertOrThrow("conversations", null, ContentValues().apply {
@@ -125,7 +132,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
                     chat.selection?.let { put("selection", JSONObject().put("connectionId", it.connectionId ?: "")
                         .put("modelId", it.modelId).put("thinking", it.thinking.name).toString()) }
                 })
-                chat.messages.forEachIndexed { index, message -> writeMessage(db, chat.id, index, encode(message)) }
+                chat.messages.forEachIndexed { index, message ->
+                    if (message.id !in existing) writeMessage(db, chat.id, index, encode(message))
+                }
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }

@@ -13,14 +13,15 @@ import java.net.URL
 
 /** 适配 DeepSeek 独立搜索与读取接口；密钥不传给重定向地址或目标网页。 */
 class DeepSeekWebSearchProvider : WebSearchProvider {
-    override fun supports(profile: ModelProfile): Boolean = runCatching {
+    override val protocolId = "deepseek_search"
+    override fun supports(profile: WebSearchSource): Boolean = runCatching {
         val uri = URI(profile.baseUrl)
-        uri.scheme == "https" && !uri.host.isNullOrBlank() &&
+        profile.protocolId == protocolId && uri.scheme == "https" && !uri.host.isNullOrBlank() &&
             uri.userInfo == null && uri.query == null && uri.fragment == null &&
             profile.apiKey.isNotBlank() && profile.apiKey.none { it.isISOControl() }
     }.getOrDefault(false)
 
-    private suspend fun post(profile: ModelProfile, path: String, body: JSONObject, context: ToolContext): JSONObject = context.blockingIo {
+    private suspend fun post(profile: WebSearchSource, path: String, body: JSONObject, context: ToolContext): JSONObject = context.blockingIo {
         if (!supports(profile)) throw AiException(ChatFailure.WEB_UNAVAILABLE)
         val connection = URL(profile.baseUrl.trimEnd('/').removeSuffix("/v1") + "/v1/tools/$path").openConnection() as HttpURLConnection
         val resource = context.registerResource { connection.disconnect() }
@@ -62,7 +63,7 @@ class DeepSeekWebSearchProvider : WebSearchProvider {
         } finally { resource.close() }
     }
 
-    override suspend fun search(profile: ModelProfile, query: String, count: Int, context: ToolContext): WebEvidence {
+    override suspend fun search(profile: WebSearchSource, query: String, count: Int, context: ToolContext): WebEvidence {
         val result = post(profile, "search", JSONObject().put("query", query).put("count", count).put("need_content", false), context)
         val input = result.getJSONArray("results")
         val sources = mutableListOf<WebReference>()
@@ -81,7 +82,7 @@ class DeepSeekWebSearchProvider : WebSearchProvider {
             JSONObject().put("results", normalized).toString(), sources)
     }
 
-    override suspend fun fetch(profile: ModelProfile, url: String, context: ToolContext): WebEvidence {
+    override suspend fun fetch(profile: WebSearchSource, url: String, context: ToolContext): WebEvidence {
         val result = post(profile, "fetch", JSONObject().put("url", url), context)
         val content = result.getString("content")
         if (content.isBlank()) throw AiException(ChatFailure.RESPONSE)

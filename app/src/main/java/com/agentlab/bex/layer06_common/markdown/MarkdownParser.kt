@@ -140,7 +140,7 @@ object MarkdownDocumentCache {
         if (document.source.length > 262_144 || documents.containsKey(document.source)) return
         documents[document.source] = document
         characters += document.source.length
-        while (characters > 1_048_576 || documents.size > 16) {
+        while (characters > 1_048_576 || documents.size > 128) {
             val first = documents.entries.iterator().next()
             characters -= first.key.length
             documents.remove(first.key)

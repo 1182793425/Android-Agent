@@ -33,7 +33,7 @@ private val markdownDispatcher = Dispatchers.Default.limitedParallelism(1)
 @Composable
 internal fun rememberMarkdownDocument(id: String, text: String, streaming: Boolean): MarkdownDocument? {
     val targets = remember(id) { Channel<Pair<String, Boolean>>(Channel.CONFLATED) }
-    var document by remember(id) { mutableStateOf<MarkdownDocument?>(null) }
+    var document by remember(id) { mutableStateOf<MarkdownDocument?>(if (streaming) null else MarkdownDocumentCache.get(text)) }
     val currentText by rememberUpdatedState(text)
     val submitted = remember(id) { arrayOfNulls<Pair<String, Boolean>>(1) }
     LaunchedEffect(id) {
@@ -133,6 +133,8 @@ private fun DiagramBlock(block: MarkdownBlock) {
 private fun CodeBlock(block: MarkdownBlock, interactive: Boolean, showHeader: Boolean = true, copyText: String = block.text) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(block.offset) { mutableStateOf(false) }
+    val codeColors = BexTheme.colors
+    val highlighted = remember(block.text, block.language, codeColors) { highlightCode(block.text, block.language, codeColors) }
     Column(Modifier.fillMaxWidth().clip(BexShapes.panel)
         .background(BexTheme.colors.selected.copy(alpha = 0.5f))
         .border(BexStyle.border, BexTheme.colors.border, BexShapes.panel)
@@ -145,7 +147,7 @@ private fun CodeBlock(block: MarkdownBlock, interactive: Boolean, showHeader: Bo
                         .padding(horizontal = BexStyle.sm, vertical = BexStyle.xs), style = BexTheme.caption)
             }
             SelectionContainer {
-                BasicText(highlightCode(block.text, block.language, BexTheme.colors),
+                BasicText(highlighted,
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     style = BexTheme.code.copy(color = BexTheme.colors.text))
             }
