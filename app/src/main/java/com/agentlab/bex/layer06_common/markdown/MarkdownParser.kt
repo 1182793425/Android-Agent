@@ -32,7 +32,6 @@ class MarkdownParser {
             when {
                 first.isBlank() -> { position = end; committedEnd = end; continue }
                 fence != null -> {
-                    kind = MarkdownBlockKind.CODE
                     val marker = fence.groupValues[1]
                     language = fence.groupValues[2].trim().take(48)
                     val bodyStart = end
@@ -46,6 +45,7 @@ class MarkdownParser {
                         end = lineEnd(end)
                     }
                     text = source.substring(bodyStart, bodyEnd).removeSuffix("\n").removeSuffix("\r")
+                    kind = if (language.lowercase() in setOf("mermaid", "diagram")) MarkdownBlockKind.DIAGRAM else MarkdownBlockKind.CODE
                     closed = found && (end < source.length || source.endsWith('\n') || complete)
                 }
                 heading != null -> {

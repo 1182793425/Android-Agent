@@ -1,7 +1,7 @@
 package com.agentlab.bex.layer06_common.markdown
 
 /** 本地 Markdown 子集，不执行 HTML、脚本或远程图片请求。 */
-enum class MarkdownBlockKind { PARAGRAPH, HEADING, LIST, QUOTE, CODE, TABLE, RULE }
+enum class MarkdownBlockKind { PARAGRAPH, HEADING, LIST, QUOTE, CODE, DIAGRAM, TABLE, RULE }
 enum class MarkdownSpanKind { TEXT, STRONG, EMPHASIS, CODE, LINK, STRIKE }
 data class MarkdownSpan(val text: String, val kind: MarkdownSpanKind = MarkdownSpanKind.TEXT, val url: String? = null)
 data class MarkdownBlock(val offset: Int, val kind: MarkdownBlockKind, val text: String = "",

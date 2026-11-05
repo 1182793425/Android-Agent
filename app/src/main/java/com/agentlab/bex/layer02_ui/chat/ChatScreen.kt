@@ -1,6 +1,10 @@
 package com.agentlab.bex.layer02_ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +74,7 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val waitingForReply = messages.lastOrNull()?.role == ChatRole.USER
+    val conversationMotion = BexMotion.page
 
     BexPanel(
         modifier = Modifier.fillMaxSize(),
@@ -113,14 +118,17 @@ fun ChatScreen(
                         }
                     },
                 )
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedContent(targetState = conversationId, modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = { fadeIn(animationSpec = conversationMotion.spec(true)) togetherWith
+                        fadeOut(animationSpec = conversationMotion.spec(false)) },
+                    label = "conversation change") { displayedConversation ->
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             // 在布局阶段合并系统导航栏和键盘边距，不额外启动一套高度动画。
                             .windowInsetsPadding(if (interactive) WindowInsets.navigationBars.union(WindowInsets.ime) else WindowInsets.navigationBars),
                     ) {
-                        if (messages.isEmpty()) {
+                        if (displayedConversation != conversationId || messages.isEmpty()) {
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
                             ChatTimeline(

@@ -11,6 +11,7 @@
     <string name="theme_mode_help">Saved and applied immediately. Only affects this app.</string>
     <string name="markdown_code">Code</string>
     <string name="markdown_copy">Copy</string>
+    <string name="markdown_copied">Copied</string>
     <string name="tool_activity">Tool activity</string>
     <string name="tool_activity_count">%1$d tool calls</string>
     <string name="tool_web_read">Read webpage</string>
@@ -30,6 +31,7 @@
     <string name="tool_cancelled">Cancelled</string>
     <string name="tool_cached">Reused turn cache</string>
     <string name="tool_elapsed">%1$s · %2$d s</string>
+    <string name="tool_header_timed">%1$s (%2$d s)</string>
     <string name="tool_percent">Progress %1$d%%</string>
     <string name="tool_bytes">Collected %1$d output bytes</string>
     <string name="tool_characters">Read %1$d characters</string>

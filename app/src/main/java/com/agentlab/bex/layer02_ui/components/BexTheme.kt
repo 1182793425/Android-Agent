@@ -20,7 +20,8 @@ import com.agentlab.bex.R
 @Immutable
 data class BexColors(
     val background: Color, val panel: Color, val text: Color, val muted: Color,
-    val border: Color, val selected: Color, val accent: Color, val onAccent: Color, val error: Color, val brand: Color,
+    val border: Color, val selected: Color, val codeBlock: Color, val quoteBlock: Color, val diagramBlock: Color,
+    val accent: Color, val onAccent: Color, val error: Color, val brand: Color,
 )
 private val LocalBexColors = staticCompositionLocalOf<BexColors> { error("BexTheme is required") }
 object BexTheme {
@@ -30,6 +31,7 @@ object BexTheme {
     val heading @Composable get() = TextStyle(fontSize = textSize(R.dimen.bex_text_heading), lineHeight = lineSize(R.dimen.bex_line_body, R.dimen.bex_text_heading), fontWeight = defaultWeight)
     val body @Composable get() = TextStyle(fontSize = textSize(R.dimen.bex_text_body), lineHeight = lineSize(R.dimen.bex_line_body, R.dimen.bex_text_body), fontWeight = defaultWeight)
     val caption @Composable get() = TextStyle(fontSize = textSize(R.dimen.bex_text_small), lineHeight = lineSize(R.dimen.bex_line_small, R.dimen.bex_text_small), fontWeight = defaultWeight)
+    val code @Composable get() = TextStyle(fontSize = textSize(R.dimen.bex_text_code), lineHeight = lineSize(R.dimen.bex_line_code, R.dimen.bex_text_code), fontFamily = FontFamily.Monospace, fontWeight = defaultWeight)
     val control @Composable get() = caption
     // 占位符和编辑内容必须共享完整样式，不分别依赖各自控件的默认字体度量。
     val editor @Composable get() = body.copy(
@@ -45,6 +47,7 @@ fun BexTheme(content: @Composable () -> Unit) {
     val colors = BexColors(
         colorResource(R.color.bex_background), colorResource(R.color.bex_panel), colorResource(R.color.bex_text),
         colorResource(R.color.bex_muted), colorResource(R.color.bex_border), colorResource(R.color.bex_selected),
+        colorResource(R.color.bex_markdown_code), colorResource(R.color.bex_markdown_quote), colorResource(R.color.bex_markdown_diagram),
         colorResource(R.color.bex_accent), colorResource(R.color.bex_on_accent), colorResource(R.color.bex_error), colorResource(R.color.bex_brand),
     )
     CompositionLocalProvider(LocalBexColors provides colors, content = content)

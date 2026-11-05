@@ -43,6 +43,7 @@ fun BexSidebar(
             state = listState,
             userScrollEnabled = overflowing,
             overscrollEffect = null,
+            verticalArrangement = Arrangement.spacedBy(BexStyle.xs),
             contentPadding = PaddingValues(start = BexStyle.activeInset, end = BexStyle.activeInset, bottom = BexStyle.activeInset),
             content = recent,
         )
@@ -81,7 +82,7 @@ fun BexSidebarRecent(title: String, time: String?, selected: Boolean, onClick: (
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val colors = BexTheme.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = BexStyle.menuRow).clip(BexShapes.active)
+    Row(Modifier.fillMaxWidth().padding(horizontal = BexStyle.xs).heightIn(min = BexStyle.menuRow).clip(BexShapes.active)
         .background(if (selected || pressed) colors.selected else androidx.compose.ui.graphics.Color.Transparent)
         .semantics { this.selected = selected }
         .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,

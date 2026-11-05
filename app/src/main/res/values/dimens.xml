@@ -32,6 +32,8 @@
     <dimen name="bex_text_heading">17sp</dimen>
     <dimen name="bex_text_title">21sp</dimen>
     <dimen name="bex_line_small">19sp</dimen>
+    <dimen name="bex_text_code">12sp</dimen>
+    <dimen name="bex_line_code">16sp</dimen>
     <dimen name="bex_line_body">23sp</dimen>
     <dimen name="bex_line_title">27sp</dimen>
     <!-- 过渡动画：每个场景的 enter / exit 为一对，单位毫秒，不参与 dp/sp 缩放。 -->

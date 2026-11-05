@@ -22,7 +22,7 @@ import com.agentlab.bex.layer06_common.model.*
 /** 过程入口直接绘制在页面背景；动画只在绘制阶段读取进度，不驱动整条时间线重组。 */
 @Composable
 internal fun ProcessHeader(label: String, running: Boolean, expanded: Boolean, interactive: Boolean,
-    onClick: () -> Unit, arrow: Boolean = true) {
+    onClick: () -> Unit, arrow: Boolean = true, loading: Boolean = false) {
     val motion = BexMotion.control
     val interactions = remember { MutableInteractionSource() }
     val stateLabel = stringResource(if (expanded) R.string.control_expanded else R.string.control_collapsed)
@@ -37,7 +37,7 @@ internal fun ProcessHeader(label: String, running: Boolean, expanded: Boolean, i
         }, label = "process label") { text -> ProcessText(text, running && interactive) }
         if (arrow) {
             Spacer(Modifier.width(BexStyle.xs))
-            BexAnimatedMenuIcon(BexMenuIconKind.FORWARD, expanded, tint = BexTheme.colors.muted)
+            if (loading) LoadingGlyph() else BexAnimatedMenuIcon(BexMenuIconKind.FORWARD, expanded, tint = BexTheme.colors.muted)
         }
     }
 }
@@ -60,7 +60,8 @@ private fun ProcessText(text: String, running: Boolean) {
 }
 
 @Composable
-internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, interactive: Boolean, live: Boolean, onClick: () -> Unit) {
+internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, interactive: Boolean, live: Boolean,
+    onClick: () -> Unit, loading: Boolean = false) {
     val name = if (status == null) stringResource(R.string.process_tool) else when (status.display.kind) {
         ToolDisplayKind.WEB_SEARCH -> stringResource(R.string.web_search)
         ToolDisplayKind.WEB_READ -> stringResource(R.string.tool_web_read)
@@ -77,20 +78,16 @@ internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, 
         ToolExecutionPhase.CACHED -> R.string.tool_cached
         else -> R.string.process_running
     })
-    ProcessHeader(stringResource(R.string.process_tool_label, name, outcome), live && status?.active != false,
-        expanded, interactive, onClick)
+    val result = if (status?.phase == ToolExecutionPhase.SUCCEEDED || status?.phase == ToolExecutionPhase.CACHED)
+        stringResource(R.string.tool_header_timed, outcome, (status.elapsedMs / 1000).toInt()) else outcome
+    ProcessHeader(stringResource(R.string.process_tool_label, name, result), live && status?.active != false,
+        expanded, interactive, onClick, loading = loading)
 }
 
 /** 展开时展示真实耗时与工作量；没有总量时不绘制或模拟百分比。 */
 @Composable
 internal fun ToolProcessMetrics(status: ToolExecutionStatus) {
-    val category = stringResource(when (status.type) {
-        CapabilityType.FUNCTION_CALL -> R.string.capability_function
-        CapabilityType.MCP -> R.string.capability_mcp
-        CapabilityType.SKILL -> R.string.capability_skill
-    })
-    BexText(stringResource(R.string.tool_elapsed, category, status.elapsedMs / 1000),
-        style = BexTheme.caption, color = BexTheme.colors.muted)
+    // 结果和总耗时已显示在标题；详情只保留执行阶段与真实工作量。
     if (status.active) BexText(stringResource(when (status.phase) {
         ToolExecutionPhase.STARTING -> R.string.tool_starting
         ToolExecutionPhase.RELEASING -> R.string.tool_releasing
@@ -111,4 +108,16 @@ internal fun ToolProcessMetrics(status: ToolExecutionStatus) {
     else if (status.active && status.progress.completed != null && status.progress.unit != ToolProgressUnit.UNITS)
         BexText(stringResource(if (status.progress.unit == ToolProgressUnit.BYTES) R.string.tool_bytes else R.string.tool_characters,
             status.progress.completed), style = BexTheme.caption, color = BexTheme.colors.muted)
+}
+
+@Composable
+private fun LoadingGlyph() {
+    val spin = rememberInfiniteTransition(label = "tool detail loading")
+        .animateFloat(0f, 360f, animationSpec = BexMotion.loading, label = "tool detail rotation")
+    val tint = BexTheme.colors.muted
+    val stroke = BexStyle.stroke
+    androidx.compose.foundation.Canvas(Modifier.size(BexStyle.icon)) {
+        drawArc(tint, spin.value, 250f, false,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    }
 }

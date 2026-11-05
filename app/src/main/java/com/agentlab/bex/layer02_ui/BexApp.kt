@@ -66,7 +66,10 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                                 title = chat.messages.firstOrNull { it.role == ChatRole.USER }?.text
                                     ?: stringResource(R.string.chat_new_conversation), time = time,
                                 selected = chat.id == snapshot.activeId,
-                                onClick = { if (snapshot.activeId != chat.id) runtime.select(chat.id) },
+                                onClick = {
+                                    if (snapshot.activeId != chat.id) runtime.select(chat.id)
+                                    drawerOpen = false
+                                },
                                 onLongClick = if (snapshot.busyId == chat.id) null else {
                                     { deleteId = chat.id }
                                 },

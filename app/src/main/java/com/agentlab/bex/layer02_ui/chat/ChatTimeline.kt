@@ -1,6 +1,11 @@
 package com.agentlab.bex.layer02_ui.chat
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +27,8 @@ import com.agentlab.bex.layer06_common.markdown.MarkdownBlockKind
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class TimelineRowKind { USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT }
 private data class TimelineRow(val key: String, val kind: TimelineRowKind, val message: ChatMessage? = null,
@@ -64,7 +71,7 @@ private fun rememberMarkdownRows(id: String, text: String, streaming: Boolean, m
     return ParsedTimelineRows(text.isEmpty() || document != null, rows)
 }
 
-private data class TailLayout(val following: Boolean, val moving: Boolean, val lastIndex: Int, val overflow: Int?)
+private data class TailLayout(val following: Boolean, val responding: Boolean, val moving: Boolean, val lastIndex: Int, val overflow: Int?)
 
 /** 高频流式状态只在消息区域订阅，消息 ID 和 Markdown 块身份不随分片改变。 */
 @Composable
@@ -96,16 +103,10 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
     }
     val timeline = if (pending == null) messages else messages + pending
     val expanded = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
+    val detailReady = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
     val tableScrolls = remember(conversationId) { mutableMapOf<String, ScrollState>() }
-    var lastRunningId by remember(conversationId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(busy, pending?.id) {
-        val runningId = pending?.id.takeIf { busy }
-        if (lastRunningId != null && lastRunningId != runningId) {
-            val prefix = lastRunningId + ":"
-            expanded.keys.filter { it.startsWith(prefix) }.forEach { expanded.remove(it) }
-        }
-        lastRunningId = runningId
-    }
+    var animateProcessReflow by remember(conversationId) { mutableStateOf(false) }
+    val animationScope = rememberCoroutineScope()
     var historyReady = true
     val rowGroups = TimelineRowGroups()
     with(rowGroups) {
@@ -134,22 +135,12 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                             addAll(body.rows)
                         }
                         TraceKind.THINKING -> {
-                            val headerKey = if (liveMessage && index == 0) summaryKey else node.id + ":heading"
-                            add(TimelineRow(headerKey, TimelineRowKind.THINKING, messageId = message.id,
-                                running = liveMessage && index == message.trace.lastIndex && phase == ConversationPhase.THINKING,
-                                expansionKey = node.id))
-                            if (expanded[node.id] == true) {
-                                if (node.text.isEmpty()) add(TimelineRow(node.id + ":empty", TimelineRowKind.HINT, messageId = message.id))
-                                else addAll(rememberMarkdownRows(node.id, node.text,
-                                    liveMessage && index == message.trace.lastIndex, message.id).rows)
-                            }
+                            // 思考内容属于模型内部过程，不进入时间线，也不交给 Markdown 渲染器。
                         }
                         TraceKind.TOOL -> {
                             val status = statuses.firstOrNull { it.callId == node.callId }
                             add(TimelineRow(node.id + ":heading", TimelineRowKind.TOOL, messageId = message.id,
-                                status = status, running = liveMessage, expansionKey = node.id))
-                            if (expanded[node.id] == true) add(TimelineRow(node.id + ":detail", TimelineRowKind.DETAIL,
-                                messageId = message.id, node = node, status = status))
+                                node = node, status = status, running = liveMessage, expansionKey = node.id))
                         }
                     }
                 } }
@@ -158,13 +149,12 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                         messageId = message.id, phase = phase, running = true))
                 // 旧记录沿用已有思考和终态，不推断精确工具插入位置。
                 if (message.trace.isEmpty()) {
-                    if (showProcess && !message.reasoningText.isNullOrEmpty()) addAll(
-                        rememberMarkdownRows(message.id + ":legacy-thinking", message.reasoningText, liveMessage, message.id).rows)
+                    // 旧消息中的 reasoningText 仅保留在存储兼容层，不向界面展示。
                     if (showProcess) statuses.forEach { status ->
                         val id = message.id + ":legacy-tool:" + status.callId
                         add(TimelineRow(id, TimelineRowKind.TOOL, messageId = message.id, status = status,
                             running = liveMessage, expansionKey = id))
-                        if (expanded[id] == true) add(TimelineRow(id + ":missing", TimelineRowKind.HINT, messageId = message.id))
+                        if (expanded[id] == true) add(TimelineRow(id + ":missing", TimelineRowKind.HINT, messageId = message.id, expansionKey = id))
                     }
                     val body = rememberMarkdownRows(message.id + ":answer", message.text, liveMessage, message.id)
                     if (!liveMessage && !body.ready) historyReady = false
@@ -215,9 +205,10 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
             val tail = info.visibleItemsInfo.lastOrNull()
             val overflow = if (tail != null && tail.index == info.totalItemsCount - 1)
                 (tail.offset + tail.size + info.afterContentPadding - info.viewportEndOffset).coerceAtLeast(0) else null
-            TailLayout(followTail, listState.isScrollInProgress, info.totalItemsCount - 1, overflow)
+            TailLayout(followTail, busy && execution?.phase == ConversationPhase.RESPONDING,
+                listState.isScrollInProgress, info.totalItemsCount - 1, overflow)
         }.collect { layout ->
-            if (layout.following && !layout.moving && layout.lastIndex >= 0) {
+            if (layout.following && layout.responding && !layout.moving && layout.lastIndex >= 0) {
                 // 新尾项尚未进入视口时只定位该项；已可见时仅补偿实际溢出像素。
                 if (layout.overflow == null) listState.scrollToItem(layout.lastIndex)
                 else if (layout.overflow > 0) listState.scrollBy(layout.overflow.toFloat())
@@ -234,17 +225,33 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
     val rowMotion = BexMotion.control
     LazyColumn(state = listState, modifier = modifier.nestedScroll(userScroll),
         contentPadding = PaddingValues(horizontal = BexStyle.xl, vertical = BexStyle.lg),
-        verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
+        verticalArrangement = Arrangement.spacedBy(BexStyle.md)) {
         items(rows, key = { it.key }, contentType = {
             if (it.kind in setOf(TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING, TimelineRowKind.TOOL)) "process" else it.kind
         }) { row ->
             val message = row.message
-            val toggle = { expanded[row.expansionKey] = expanded[row.expansionKey] != true }
+            val toggle = {
+                if (row.kind == TimelineRowKind.SUMMARY) {
+                    animateProcessReflow = true
+                    animationScope.launch {
+                        delay(rowMotion.enterMillis.toLong())
+                        animateProcessReflow = false
+                    }
+                }
+                if (expanded[row.expansionKey] == true) {
+                    expanded.remove(row.expansionKey)
+                    detailReady.remove(row.expansionKey)
+                } else {
+                    expanded[row.expansionKey] = true
+                    detailReady[row.expansionKey] = false
+                }
+                Unit
+            }
             val animateDetails = row.kind == TimelineRowKind.DETAIL || row.kind == TimelineRowKind.HINT
             // 正文和历史行不做位移/淡入动画，避免流式增长与跟随滚动反复争夺布局。
             Box(Modifier.fillMaxWidth().animateItem(
                 fadeInSpec = if (animateDetails) rowMotion.spec(true) else null,
-                placementSpec = null,
+                placementSpec = if (animateProcessReflow) rowMotion.spec(expanded[row.expansionKey] == true) else null,
                 fadeOutSpec = if (animateDetails) rowMotion.spec(false) else null)) {
                 when (row.kind) {
                     TimelineRowKind.USER -> if (message != null) {
@@ -257,15 +264,47 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                             }
                         }
                     }
-                    TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING, TimelineRowKind.TOOL ->
+                    TimelineRowKind.TOOL -> Column(Modifier.fillMaxWidth()) {
+                        val isExpanded = expanded[row.expansionKey] == true
+                        LaunchedEffect(row.key, isExpanded) {
+                            if (isExpanded) {
+                                withFrameNanos { }
+                                detailReady[row.expansionKey] = true
+                            }
+                        }
+                        ToolProcessHeader(row.status, isExpanded, interactive, row.running, toggle,
+                            loading = isExpanded && detailReady[row.expansionKey] != true)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isExpanded && detailReady[row.expansionKey] == true,
+                            enter = expandVertically(animationSpec = rowMotion.spec(true), expandFrom = androidx.compose.ui.Alignment.Top),
+                            exit = shrinkVertically(animationSpec = rowMotion.spec(false), shrinkTowards = androidx.compose.ui.Alignment.Bottom),
+                        ) {
+                            Column(Modifier.fillMaxWidth().heightIn(max = BexStyle.menuMax)
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = BexStyle.md, top = BexStyle.xs),
+                                verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
+                                SelectionContainer { BexText(row.node?.text.orEmpty(), style = BexTheme.caption) }
+                                row.status?.let { ToolProcessMetrics(it) }
+                                row.status?.errorCode?.let { BexText(it, style = BexTheme.caption, color = BexTheme.colors.error) }
+                            }
+                        }
+                    }
+                    TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING ->
                         TimelineProcessEntry(row, expanded[row.expansionKey] == true, interactive, toggle)
-                    TimelineRowKind.DETAIL -> Column(verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
+                    TimelineRowKind.DETAIL -> androidx.compose.animation.AnimatedVisibility(
+                        visible = expanded[row.expansionKey] == true,
+                        enter = expandVertically(animationSpec = rowMotion.spec(true), expandFrom = androidx.compose.ui.Alignment.Top),
+                        exit = shrinkVertically(animationSpec = rowMotion.spec(false), shrinkTowards = androidx.compose.ui.Alignment.Bottom),
+                    ) { Column(verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
                         SelectionContainer { BexText(row.node?.text.orEmpty(), style = BexTheme.caption) }
                         row.status?.let { ToolProcessMetrics(it) }
                         row.status?.errorCode?.let { BexText(it, style = BexTheme.caption, color = BexTheme.colors.error) }
-                    }
-                    TimelineRowKind.HINT -> BexText(stringResource(R.string.process_details_unavailable),
-                        style = BexTheme.caption, color = BexTheme.colors.muted)
+                    } }
+                    TimelineRowKind.HINT -> androidx.compose.animation.AnimatedVisibility(
+                        visible = expanded[row.expansionKey] == true,
+                        enter = expandVertically(animationSpec = rowMotion.spec(true), expandFrom = androidx.compose.ui.Alignment.Top),
+                        exit = shrinkVertically(animationSpec = rowMotion.spec(false), shrinkTowards = androidx.compose.ui.Alignment.Bottom),
+                    ) { BexText(stringResource(R.string.process_details_unavailable), style = BexTheme.caption, color = BexTheme.colors.muted) }
                     TimelineRowKind.BODY -> row.block?.let {
                         val tableScroll = if (it.block.kind == MarkdownBlockKind.TABLE) tableScrolls.getOrPut(
                             row.messageId + ":" + it.block.offset + ":" + row.key.substringBeforeLast(":")) { ScrollState(0) } else null
