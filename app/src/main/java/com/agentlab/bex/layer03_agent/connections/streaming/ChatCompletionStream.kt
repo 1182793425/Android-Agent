@@ -33,7 +33,7 @@ internal class ChatCompletionStream(private var model: String, private val progr
             for (index in 0 until fragments.length()) {
                 val part = fragments.getJSONObject(index)
                 val position = part.getInt("index")
-                if (position !in 0..7) throw AiException(ChatFailure.RESPONSE)
+                if (position < 0) throw AiException(ChatFailure.RESPONSE)
                 val call = calls.getOrPut(position) { JSONObject().put("type", "function")
                     .put("function", JSONObject().put("name", "").put("arguments", "")) }
                 part.optString("id").takeIf { it.isNotBlank() }?.let {

@@ -1,5 +1,6 @@
 package com.agentlab.bex.layer03_agent.connections.streaming
 
+import com.agentlab.bex.layer03_agent.protocol.ProtocolTextGuard
 import com.agentlab.bex.layer03_agent.protocol.AiProgress
 import com.agentlab.bex.layer03_agent.protocol.AiException
 import com.agentlab.bex.layer06_common.model.*
@@ -21,6 +22,12 @@ internal class StreamProgressPublisher(private val sink: ((AiProgress) -> Unit)?
         val now = System.nanoTime()
         if (!force && now - previous < 16_000_000) return
         previous = now
-        sink.invoke(AiProgress(text(), reasoning(), parts.map { OutputPart(it.first, it.second.toString()) }, connected = true))
+        val visible = ProtocolTextGuard.visible(text(), complete = force)
+        var remaining = visible.length
+        val output = parts.map { (kind, value) ->
+            val content = if (kind == TraceKind.TEXT) value.toString().take(remaining).also { remaining -= it.length } else value.toString()
+            OutputPart(kind, content)
+        }.filter { it.text.isNotEmpty() }
+        sink.invoke(AiProgress(visible, reasoning(), output, connected = true))
     }
 }

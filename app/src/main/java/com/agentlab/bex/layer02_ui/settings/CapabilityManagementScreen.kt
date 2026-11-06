@@ -80,6 +80,18 @@ internal fun CapabilityManagementScreen(snapshot: ChatSnapshot, runtime: Executi
                             if (type == CapabilityType.FUNCTION_CALL) {
                                 BexMenuItem(stringResource(R.string.capability_web_settings), { openEditor(null, true) },
                                     enabled = rootInteractive && !snapshot.savingSettings)
+                                BexToggleRow(stringResource(R.string.capability_search_apps), snapshot.settings.searchAppsEnabled,
+                                    runtime::setSearchApps, enabled = rootInteractive,
+                                    busy = CapabilitySettingKey.SEARCH_APPS in snapshot.pendingCapabilitySettings)
+                                BexToggleRow(stringResource(R.string.capability_open_app), snapshot.settings.openAppsEnabled,
+                                    runtime::setOpenApps, enabled = rootInteractive,
+                                    busy = CapabilitySettingKey.OPEN_APP in snapshot.pendingCapabilitySettings)
+                                BexToggleRow(stringResource(R.string.capability_alarm), snapshot.settings.alarmEnabled,
+                                    runtime::setAlarm, enabled = rootInteractive,
+                                    busy = CapabilitySettingKey.ALARM in snapshot.pendingCapabilitySettings)
+                                BexToggleRow(stringResource(R.string.capability_calendar), snapshot.settings.calendarEnabled,
+                                    runtime::setCalendar, enabled = rootInteractive,
+                                    busy = CapabilitySettingKey.CALENDAR in snapshot.pendingCapabilitySettings)
                                 BexToggleRow(stringResource(R.string.capability_commandline), snapshot.settings.commandLineEnabled,
                                     runtime::setCommandLine, enabled = rootInteractive && !snapshot.savingSettings,
                                     busy = CapabilitySettingKey.COMMAND_LINE in snapshot.pendingCapabilitySettings)

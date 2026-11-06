@@ -47,7 +47,9 @@ fun ChatScreen(
     onThinking: (ThinkingEffort) -> Unit,
     onWebSearch: (Boolean) -> Unit,
     onStop: () -> Unit,
+    onResolveConfirmation: (String, String?) -> Unit,
     onDetails: () -> Unit,
+    onSources: (ChatMessage) -> Unit,
     interactive: Boolean = true,
     onOpenWebPage: (String) -> Boolean,
 ) {
@@ -126,6 +128,7 @@ fun ChatScreen(
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
                             ChatTimeline(
+                                onSources = onSources,
                                 onRetry = onRetry,
                                 onOpenWebPage = onOpenWebPage,
                                 interactive = interactive,
@@ -149,7 +152,11 @@ fun ChatScreen(
                                 modifier = Modifier.padding(horizontal = BexStyle.xl, vertical = BexStyle.sm),
                             )
                         }
-                        ChatInput(
+                        val confirmation = snapshot.confirmations[conversationId]
+                        if (confirmation != null) ActionConfirmationInput(confirmation, interactive, onResolveConfirmation,
+                            Modifier.align(Alignment.CenterHorizontally).widthIn(max = BexStyle.contentMax)
+                                .fillMaxWidth().padding(horizontal = BexStyle.lg, vertical = BexStyle.sm))
+                        else ChatInput(
                             inputState = inputState,
                             menuState = menuState,
                             interactive = interactive,

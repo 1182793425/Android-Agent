@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
 import com.agentlab.bex.R
 import com.agentlab.bex.layer01_execution.ExecutionRuntime
+import com.agentlab.bex.layer02_ui.chat.ReplySourcesPage
 import com.agentlab.bex.layer02_ui.chat.ConversationDetails
 import com.agentlab.bex.layer02_ui.chat.ChatScreen
 import com.agentlab.bex.layer02_ui.settings.SettingsScreen
@@ -23,6 +24,11 @@ import com.agentlab.bex.layer06_common.model.*
 @Composable
 fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean) {
     val snapshot by runtime.state.collectAsState()
+    var sourceMessageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sourceChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var retainedSourceMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val sourceMessage = snapshot.conversations.firstOrNull { it.id == sourceChatId }?.messages?.firstOrNull { it.id == sourceMessageId }
+    SideEffect { if (sourceMessage != null) retainedSourceMessage = sourceMessage }
     var detailsId by rememberSaveable { mutableStateOf<String?>(null) }
     var retainedDetailsId by remember { mutableStateOf<String?>(null) }
     SideEffect { if (detailsId != null) retainedDetailsId = detailsId }
@@ -35,6 +41,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
     val context = LocalContext.current
     BexBackHandler {
         when {
+            sourceMessageId != null -> { sourceMessageId = null; true }
             detailsId != null -> { detailsId = null; true }
             settingsOpen -> { settingsOpen = false; true }
             drawerOpen -> { drawerOpen = false; true }
@@ -45,11 +52,13 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
         if (snapshot.ready) {
             Box(Modifier.fillMaxSize()) {
                 // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
-                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null
+                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null && sourceMessageId == null
                 BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
                     ChatScreen(snapshot.copy(settings = snapshot.settings.forConversation(snapshot.active),
                         failure = snapshot.conversationFailures[snapshot.activeId] ?: snapshot.failure), runtime.liveState(snapshot.activeId.orEmpty()), runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
                         runtime::selectModel, runtime::selectThinking, runtime::setWebSearchAndRead,
+                        onResolveConfirmation = runtime::resolveActionConfirmation,
+                        onSources = { sourceChatId = snapshot.activeId; sourceMessageId = it.id; retainedSourceMessage = it },
                         onDetails = { detailsId = snapshot.activeId }, interactive = chatInteractive, onOpenWebPage = onOpenWebPage, onStop = runtime::stopReply)
                 }
             }
@@ -98,6 +107,12 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                 ConversationDetails(chat, snapshot.settings, runtime.liveState(chat.id), onBack = { detailsId = null })
             }
         }
+        BexPageOverlay(visible = sourceMessageId != null, onBack = { sourceMessageId = null },
+            onClosed = { retainedSourceMessage = null; sourceChatId = null }) {
+            (sourceMessage ?: retainedSourceMessage)?.let { message ->
+                ReplySourcesPage(message, onBack = { sourceMessageId = null }, onOpenWebPage = onOpenWebPage)
+            }
+        }
         if (!startupFinished || !snapshot.ready) BexStartupScreen(snapshot.ready, snapshot.failure,
             onRetry = runtime::reload, onFinished = { startupFinished = true })
     }
@@ -124,5 +139,6 @@ internal fun failureText(failure: ChatFailure): Int = when (failure) {
     ChatFailure.WEB_UNAVAILABLE -> R.string.error_web_unavailable
     ChatFailure.NETWORK -> R.string.error_network
     ChatFailure.RESPONSE -> R.string.error_response
+    ChatFailure.PROTOCOL_OUTPUT -> R.string.error_protocol_output
     ChatFailure.STORAGE -> R.string.error_storage
 }

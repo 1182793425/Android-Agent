@@ -27,6 +27,10 @@ internal object CapabilitySettingsJson {
             webSearch = WebSearchConfig(web?.optString("providerId", "deepseek") ?: "deepseek",
                 web?.optString("apiKey") ?: legacyKey, web?.optLong("timeoutMs", 60_000) ?: 60_000,
                 sources, web?.optString("selectedId")?.takeIf { id -> sources.any { it.id == id } } ?: sources.firstOrNull()?.id),
+            searchAppsEnabled = json.optBoolean("searchAppsEnabled", true),
+            openAppsEnabled = json.optBoolean("openAppsEnabled", true),
+            alarmEnabled = json.optBoolean("alarmEnabled", true),
+            calendarEnabled = json.optBoolean("calendarEnabled", true),
             commandLineEnabled = json.optBoolean("commandLineEnabled", true),
             skillCreationEnabled = json.optBoolean("skillCreationEnabled", true),
             skillDeletionEnabled = json.optBoolean("skillDeletionEnabled", true),
@@ -57,6 +61,10 @@ internal object CapabilitySettingsJson {
                 put(JSONObject().put("id", source.id).put("name", source.name).put("baseUrl", source.baseUrl)
                     .put("apiKey", source.apiKey).put("timeoutMs", source.timeoutMs).put("tested", source.tested).put("protocolId", source.protocolId))
             } }))
+        .put("searchAppsEnabled", settings.searchAppsEnabled)
+        .put("openAppsEnabled", settings.openAppsEnabled)
+        .put("alarmEnabled", settings.alarmEnabled)
+        .put("calendarEnabled", settings.calendarEnabled)
         .put("commandLineEnabled", settings.commandLineEnabled)
         .put("skillCreationEnabled", settings.skillCreationEnabled)
         .put("skillDeletionEnabled", settings.skillDeletionEnabled)

@@ -55,7 +55,7 @@ object CapabilityCatalog {
         true
     }.getOrDefault(false)
 
-    val reservedOperations = setOf("web_search", "web_fetch", "android_shell", "create_skill", "delete_skill")
+    val reservedOperations = setOf("web_search", "web_fetch", "android_shell", "search_apps", "open_app", "create_alarm", "create_calendar_event", "list_calendars", "list_calendar_events", "get_calendar_event", "update_calendar_event", "delete_calendar_event", "get_next_alarm", "show_alarms", "dismiss_alarm", "snooze_alarm", "create_skill", "delete_skill")
 
     fun validSkill(config: CapabilityConfig): Boolean = config.type == CapabilityType.SKILL && valid(config) &&
         config.operation !in reservedOperations && !config.operation.startsWith("mcp_")

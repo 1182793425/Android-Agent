@@ -49,6 +49,10 @@ fun AiSettings.capabilityEnabled(type: CapabilityType): Boolean = type in enable
 /** 单项保存的稳定标识，不使用全局保存标记表示某个开关的忙碌状态。 */
 object CapabilitySettingKey {
     const val WEB_SEARCH = "builtin:websearch"
+    const val SEARCH_APPS = "builtin:search_apps"
+    const val OPEN_APP = "builtin:open_app"
+    const val ALARM = "builtin:alarm"
+    const val CALENDAR = "builtin:calendar"
     const val COMMAND_LINE = "builtin:commandline"
     const val CREATE_SKILL = "builtin:create_skill"
     const val DELETE_SKILL = "builtin:delete_skill"

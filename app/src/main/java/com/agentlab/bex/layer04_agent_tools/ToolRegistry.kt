@@ -34,9 +34,27 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
     fun invocationDetails(call: ToolCall): String = ToolInvocationPreview.sanitize(
         runCatching { operations[call.name]?.invocationDetails(call) ?: "{}" }.getOrDefault("{}"), settings)
 
-    suspend fun execute(call: ToolCall): String = coroutineScope {
-        val capability = operations[call.name]
-        val reporter = ToolExecutionReporter(call, capability, onStatus)
+    suspend fun execute(call: ToolCall): String {
+        var reporter: ToolExecutionReporter? = null
+        return try {
+            currentCoroutineContext().ensureActive()
+            val capability = operations[call.name]
+            val activeReporter = ToolExecutionReporter(call, capability, onStatus, conversationId, turnId)
+            reporter = activeReporter
+            executeRegistered(call, capability, activeReporter)
+        } catch (e: CancellationException) {
+            reporter?.update(ToolExecutionPhase.CANCELLED)
+            throw e
+        } catch (e: Throwable) {
+            ToolFailure.rethrowFatal(e)
+            ExecutionLog.record(conversationId, turnId, "tool:${call.id}:${call.name}", "FAILED", e)
+            (reporter ?: ToolExecutionReporter(call, null, onStatus, conversationId, turnId))
+                .update(ToolExecutionPhase.FAILED, error = "TOOL_EXECUTION_FAILED")
+            ToolFailure.result(e, settings)
+        }
+    }
+
+    private suspend fun executeRegistered(call: ToolCall, capability: AgentTool?, reporter: ToolExecutionReporter): String = coroutineScope {
         reporter.update(ToolExecutionPhase.STARTING)
         if (capability == null || call.arguments.length > 12_000) {
             val code = if (capability == null) "UNKNOWN_TOOL" else "INVALID_ARGUMENTS"
@@ -44,7 +62,8 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             return@coroutineScope error(code)
         }
         val key = call.name to call.arguments
-        if (capability.cacheWithinTurn(call.name)) {
+        val allowCache = capability.cacheWithinTurn(call.name)
+        if (allowCache) {
             completed[key]?.let { cached ->
                 webEvidence.addAll(cached.evidence)
                 reporter.update(ToolExecutionPhase.CACHED)
@@ -59,10 +78,13 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
         var cleanupError: String? = null
         var timedOut = false
         var cancelled = false
+        var cleanupTimeout = 5_000L
+        var cleanupDetail: String? = null
         val result = try {
             val timeout = capability.timeoutMillis(call)
             require(timeout in 1..300_000L) { "工具超时时间必须在 1 到 300000 毫秒之间" }
-            require(capability.cleanupTimeoutMillis in 1..30_000L) { "清理超时时间必须在 1 到 30000 毫秒之间" }
+            cleanupTimeout = capability.cleanupTimeoutMillis
+            require(cleanupTimeout in 1..30_000L) { "清理超时时间必须在 1 到 30000 毫秒之间" }
             // 只将本层超时转换为工具结果，调用方取消与其他层抛出的取消异常继续传播。
             reporter.update(ToolExecutionPhase.RUNNING)
             val content = withTimeoutOrNull(timeout) { capability.execute(call, context) }
@@ -75,33 +97,38 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
                 if (!context.releaseResources()) cleanupError = "TOOL_RELEASE_FAILED"
                 withContext(NonCancellable + Dispatchers.IO) {
                     try {
-                        withTimeoutOrNull(capability.cleanupTimeoutMillis) { capability.onTimeout(call, context) }
+                        withTimeoutOrNull(cleanupTimeout) { capability.onTimeout(call, context) }
                             ?: error("TOOL_TIMEOUT")
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        error("TOOL_TIMEOUT")
+                    } catch (e: Throwable) {
+                        ToolFailure.rethrowFatal(e)
+                        ExecutionLog.record(conversationId, turnId, "timeout:${call.id}", "FAILED", e)
+                        ToolFailure.result(e, settings, "TOOL_TIMEOUT")
                     }
                 }
             }
         } catch (e: CancellationException) {
             cancelled = true
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            ToolFailure.rethrowFatal(e)
             ExecutionLog.record(conversationId, turnId, "tool:${call.id}:${call.name}", "FAILED", e)
-            error("TOOL_EXECUTION_FAILED")
+            ToolFailure.result(e, settings)
         } finally {
             reporter.update(ToolExecutionPhase.RELEASING, ToolProgress(ToolProgressStep.FINISHING))
             // 用户取消也必须完成清理；关闭登记资源与能力自定义清理分别执行。
             withContext(NonCancellable + Dispatchers.IO) {
                 if (!context.releaseResources()) cleanupError = "TOOL_RELEASE_FAILED"
                 try {
-                    val released = withTimeoutOrNull(capability.cleanupTimeoutMillis.coerceIn(1, 30_000)) {
+                    val released = withTimeoutOrNull(cleanupTimeout.coerceIn(1, 30_000)) {
                         capability.release(call, context)
                         true
                     }
                     if (released != true) cleanupError = "TOOL_RELEASE_TIMEOUT"
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    if (e is VirtualMachineError || e is ThreadDeath) throw e
+                    cleanupDetail = ToolFailure.result(IllegalStateException("工具清理失败", e), settings, "TOOL_RELEASE_FAILED")
                     ExecutionLog.record(conversationId, turnId, "release:${call.id}", "FAILED", e)
                     cleanupError = "TOOL_RELEASE_FAILED"
                 }
@@ -113,6 +140,10 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             reporter.update(ToolExecutionPhase.CANCELLED)
             currentCoroutineContext().ensureActive()
         }
+        context.resourceFailure?.let {
+            ExecutionLog.record(conversationId, turnId, "resource-release:${call.id}", "FAILED", it)
+            cleanupDetail = ToolFailure.result(IllegalStateException("工具资源关闭失败", it), settings, "TOOL_RELEASE_FAILED")
+        }
         webEvidence.addAll(evidence)
         val json = runCatching { JSONObject(result) }.getOrNull()
         val failed = json?.optBoolean("failed") == true || json?.optBoolean("isError") == true ||
@@ -122,12 +153,12 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
         reporter.update(when { cleanupError != null -> ToolExecutionPhase.FAILED; timeout -> ToolExecutionPhase.TIMED_OUT
             failed -> ToolExecutionPhase.FAILED; else -> ToolExecutionPhase.SUCCEEDED }, error = code)
         if (cleanupError != null) return@coroutineScope JSONObject().put("error", cleanupError)
-            .put("execution_result", result).put("failed", true).toString()
-        if (cacheable && !failed && !timeout && capability.cacheWithinTurn(call.name)) completed[key] = CachedResult(result, evidence.toList())
+            .put("execution_result", result).put("cleanup_details", cleanupDetail ?: cleanupError).put("failed", true).toString()
+        if (cacheable && !failed && !timeout && allowCache) completed[key] = CachedResult(result, evidence.toList())
         result
     }
 
-    fun error(code: String): String = JSONObject().put("error", code).put("verified", false).toString()
+    fun error(code: String): String = JSONObject().put("error", code).put("failed", true).put("verified", false).toString()
 
     /** 字符串结果与证据一起缓存，避免重复调用丢失来源。 */
     private data class CachedResult(val content: String, val evidence: List<WebEvidence>)

@@ -103,7 +103,7 @@ class ChatCompletionsConnection : AiConnection {
             val tools = JSONArray()
             request.tools.forEach { tool -> tools.put(JSONObject().put("type", "function").put("function", JSONObject()
                 .put("name", tool.name).put("description", tool.description).put("parameters", JSONObject(tool.parameters)))) }
-            body.put("tools", tools).put("tool_choice", if (request.finishWithoutTools) "none" else "auto")
+            body.put("tools", tools).put("tool_choice", "auto")
         }
         val json = try {
             if (request.onProgress != null) StreamingRequest.execute(profile, "/chat/completions", body, request.onProgress)
@@ -112,7 +112,6 @@ class ChatCompletionsConnection : AiConnection {
         val choice = json.getJSONArray("choices").getJSONObject(0)
         val message = choice.getJSONObject("message")
         val calls = message.optJSONArray("tool_calls") ?: JSONArray()
-        if (calls.length() > 8) throw AiException(ChatFailure.RESPONSE)
         val toolCalls = (0 until calls.length()).map { index ->
             val call = calls.getJSONObject(index)
             val function = call.getJSONObject("function")
@@ -122,9 +121,10 @@ class ChatCompletionsConnection : AiConnection {
         }
         val finish = choice.optString("finish_reason")
         if (finish != (if (toolCalls.isEmpty()) "stop" else "tool_calls")) throw AiException(ChatFailure.RESPONSE)
-        if (toolCalls.isNotEmpty() && (request.tools.isEmpty() || request.finishWithoutTools)) throw AiException(ChatFailure.RESPONSE)
+        if (toolCalls.isNotEmpty() && request.tools.isEmpty()) throw AiException(ChatFailure.RESPONSE)
         val text = message.optString("content").takeUnless { it == "null" }.orEmpty()
         if (text.isBlank() && toolCalls.isEmpty()) throw AiException(ChatFailure.RESPONSE)
+        ProtocolTextGuard.validate(text)
         return AiReply(text, profile.providerId, json.optString("model", profile.model), toolCalls,
             message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" })
     }

@@ -65,6 +65,10 @@ internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, 
     val name = if (status == null) stringResource(R.string.process_tool) else when (status.display.kind) {
         ToolDisplayKind.WEB_SEARCH -> stringResource(R.string.web_search)
         ToolDisplayKind.WEB_READ -> stringResource(R.string.tool_web_read)
+        ToolDisplayKind.SEARCH_APPS -> stringResource(R.string.capability_search_apps)
+        ToolDisplayKind.OPEN_APP -> stringResource(R.string.capability_open_app)
+        ToolDisplayKind.ALARM -> stringResource(R.string.capability_alarm)
+        ToolDisplayKind.CALENDAR -> stringResource(R.string.capability_calendar)
         ToolDisplayKind.ANDROID_SHELL -> stringResource(R.string.capability_commandline)
         ToolDisplayKind.CREATE_SKILL -> stringResource(R.string.capability_create_skill)
         ToolDisplayKind.DELETE_SKILL -> stringResource(R.string.capability_delete_skill)

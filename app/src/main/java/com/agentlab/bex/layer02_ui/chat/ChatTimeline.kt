@@ -73,7 +73,7 @@ private data class TailLayout(val following: Boolean, val responding: Boolean, v
 
 /** 高频流式状态只在消息区域订阅，消息 ID 和 Markdown 块身份不随分片改变。 */
 @Composable
-internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, busy: Boolean,
+internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatMessage>, conversationId: String, busy: Boolean,
     liveState: StateFlow<ChatLiveSnapshot>, listState: LazyListState, modifier: Modifier,
     onOpenWebPage: (String) -> Boolean, interactive: Boolean, initialScrollToEnd: Boolean, onRetry: () -> Unit) {
     val collectedLive by produceState(liveState.value.takeIf {
@@ -234,7 +234,7 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
     val rowMotion = BexMotion.control
     LazyColumn(state = listState, modifier = modifier.nestedScroll(userScroll),
         contentPadding = PaddingValues(horizontal = BexStyle.xl, vertical = BexStyle.lg),
-        verticalArrangement = Arrangement.spacedBy(BexStyle.md)) {
+        verticalArrangement = Arrangement.Top) {
         items(rows, key = { it.key }, contentType = {
             if (it.kind in setOf(TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING, TimelineRowKind.TOOL)) "process" else it.kind
         }) { row ->
@@ -251,7 +251,13 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
             }
             val animateDetails = row.kind == TimelineRowKind.DETAIL || row.kind == TimelineRowKind.HINT
             // 正文和历史行不做位移/淡入动画，避免流式增长与跟随滚动反复争夺布局。
-            Box(Modifier.fillMaxWidth().animateItem(
+            Box(Modifier.fillMaxWidth().padding(top = when {
+                row.key == rows.firstOrNull()?.key -> BexStyle.xs * 0
+                row.kind == TimelineRowKind.ACTIONS -> BexStyle.md
+                row.kind in setOf(TimelineRowKind.STATUS, TimelineRowKind.THINKING, TimelineRowKind.TOOL,
+                    TimelineRowKind.DETAIL, TimelineRowKind.HINT) -> BexStyle.sm
+                else -> BexStyle.md
+            }).animateItem(
                 fadeInSpec = if (animateDetails) rowMotion.spec(true) else null,
                 placementSpec = null,
                 fadeOutSpec = if (animateDetails) rowMotion.spec(false) else null)) {
@@ -295,7 +301,7 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                         }
                     }
                     TimelineRowKind.SUMMARY -> if (message != null) CompletedProcess(message, expanded[row.expansionKey] == true, interactive, toggle)
-                    TimelineRowKind.ACTIONS -> if (message != null) ReplyActions(message, interactive)
+                    TimelineRowKind.ACTIONS -> if (message != null) ReplyActions(message, interactive, onSources)
                     TimelineRowKind.STATUS, TimelineRowKind.THINKING ->
                         TimelineProcessEntry(row, expanded[row.expansionKey] == true, interactive, toggle)
                     TimelineRowKind.DETAIL -> androidx.compose.animation.AnimatedVisibility(

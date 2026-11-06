@@ -24,6 +24,15 @@ class ToolContext(
     private val resources = mutableListOf<AutoCloseable>()
     private val evidenceSink = onWebEvidence
     private val resourceCloseFailed = AtomicBoolean(false)
+    @Volatile internal var resourceFailure: Throwable? = null
+        private set
+
+    /** 附加资源清理失败不能覆盖已执行结果，统一交给注册表合并返回。 */
+    internal fun recordCleanupFailure(error: Throwable) {
+        if (error is VirtualMachineError || error is ThreadDeath) throw error
+        resourceFailure = error
+        resourceCloseFailed.set(true)
+    }
 
     /** 每个能力在实际阶段切换或取得真实工作量时调用；结束后的迟到进度被丢弃。 */
     fun reportProgress(progress: ToolProgress) {
@@ -47,8 +56,9 @@ class ToolContext(
         val closed = AtomicBoolean(false)
         val resource = AutoCloseable {
             if (closed.compareAndSet(false, true)) {
-                try { close() } catch (e: Exception) {
-                    resourceCloseFailed.set(true)
+                try { close() } catch (e: Throwable) {
+                    if (e is VirtualMachineError || e is ThreadDeath) throw e
+                    recordCleanupFailure(e)
                     throw e
                 }
             }
@@ -71,7 +81,7 @@ class ToolContext(
         })
     }
 
-    /** 逆序清理且单次执行，某个资源关闭失败不影响其他资源；不向模型暴露异常详情。 */
+    /** 逆序清理且单次执行，某个资源关闭失败不影响其他资源；异常由注册表脱敏后返回模型。 */
     internal fun releaseResources(): Boolean {
         val pending = synchronized(lock) {
             released = true
@@ -79,7 +89,10 @@ class ToolContext(
         }
         var success = true
         pending.forEach { resource ->
-            try { resource.close() } catch (_: Exception) { success = false }
+            try { resource.close() } catch (e: Throwable) {
+                if (e is VirtualMachineError || e is ThreadDeath) throw e
+                success = false
+            }
         }
         return success && !resourceCloseFailed.get()
     }

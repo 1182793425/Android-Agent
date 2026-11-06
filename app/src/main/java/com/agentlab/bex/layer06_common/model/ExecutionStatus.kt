@@ -3,7 +3,7 @@ package com.agentlab.bex.layer06_common.model
 /** 工具与界面共用的执行模型，不携带调用参数、密钥或原始工具输出。 */
 enum class ToolExecutionPhase { STARTING, RUNNING, RELEASING, SUCCEEDED, FAILED, TIMED_OUT, CANCELLED, CACHED }
 enum class ToolProgressStep { VALIDATING, CONNECTING, SEARCHING, READING, EXECUTING, LOADING, SAVING, DELETING, FINISHING }
-enum class ToolDisplayKind { WEB_SEARCH, WEB_READ, ANDROID_SHELL, CREATE_SKILL, DELETE_SKILL, SKILL, MCP, OTHER }
+enum class ToolDisplayKind { WEB_SEARCH, WEB_READ, ANDROID_SHELL, SEARCH_APPS, OPEN_APP, ALARM, CALENDAR, CREATE_SKILL, DELETE_SKILL, SKILL, MCP, OTHER }
 enum class ToolProgressUnit { UNITS, CHARACTERS, BYTES }
 
 data class ToolExecutionDescriptor(val kind: ToolDisplayKind, val name: String = "")

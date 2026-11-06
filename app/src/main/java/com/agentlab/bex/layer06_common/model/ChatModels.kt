@@ -49,12 +49,16 @@ data class AiSettings(
     val webSearchAndReadEnabled: Boolean = false,
     val webSearch: WebSearchConfig = WebSearchConfig(),
     val commandLineEnabled: Boolean = true,
+    val searchAppsEnabled: Boolean = true,
+    val openAppsEnabled: Boolean = true,
+    val alarmEnabled: Boolean = true,
+    val calendarEnabled: Boolean = true,
     val skillCreationEnabled: Boolean = true,
     val skillDeletionEnabled: Boolean = true,
     val enabledCapabilityTypes: Set<CapabilityType> = CapabilityType.entries.toSet(),
     val capabilities: List<CapabilityConfig> = emptyList(),
 )
-enum class ChatFailure { CONFIGURATION, CAPABILITY_CONFIGURATION, CAPABILITY_CONFLICT, TOOLS_UNAVAILABLE, AUTHENTICATION, RATE_LIMIT, CONTEXT_LIMIT, WEB_UNAVAILABLE, REQUEST_REJECTED, NETWORK, RESPONSE, STORAGE }
+enum class ChatFailure { CONFIGURATION, CAPABILITY_CONFIGURATION, CAPABILITY_CONFLICT, TOOLS_UNAVAILABLE, AUTHENTICATION, RATE_LIMIT, CONTEXT_LIMIT, WEB_UNAVAILABLE, REQUEST_REJECTED, NETWORK, RESPONSE, PROTOCOL_OUTPUT, STORAGE }
 data class ChatSnapshot(
     val ready: Boolean = false,
     val conversations: List<Conversation> = emptyList(),
@@ -67,6 +71,7 @@ data class ChatSnapshot(
     val savingSettings: Boolean = false,
     /** 单项能力开关的在途保存，不影响其他控件的启用状态和颜色。 */
     val pendingCapabilitySettings: Set<String> = emptySet(),
+    val confirmations: Map<String, ActionConfirmation> = emptyMap(),
     val protocols: List<AiProtocol> = emptyList(),
     val inspection: ProfileInspection = ProfileInspection(),
     val capabilityInspection: CapabilityInspection = CapabilityInspection(),

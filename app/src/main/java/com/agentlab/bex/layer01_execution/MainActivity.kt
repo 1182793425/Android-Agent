@@ -22,11 +22,34 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 应用入口：开启全面屏显示，并托管 Compose 界面。 */
 class MainActivity : ComponentActivity() {
+    private var calendarPermissionAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private val calendarPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        calendarPermissionAnswer?.complete(result[android.Manifest.permission.READ_CALENDAR] == true &&
+            result[android.Manifest.permission.WRITE_CALENDAR] == true)
+        calendarPermissionAnswer = null
+    }
+
+    override fun onDestroy() {
+        calendarPermissionAnswer?.complete(false)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 系统已使用启动主题绘制 Logo，正文切回统一主题，不再继承启动图背景。
         setTheme(R.style.Theme_Bex)
         super.onCreate(savedInstanceState)
         GlobalLogging.initialize(applicationContext)
+        (application as BexApplication).calendarApi.bindPermissionRequest(this) {
+            if (calendarPermissionAnswer != null) false else {
+                val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                calendarPermissionAnswer = answer
+                try {
+                    calendarPermissionLauncher.launch(arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR))
+                    answer.await()
+                } finally { if (answer.isCompleted) calendarPermissionAnswer = null; answer.cancel() }
+            }
+        }
         enableEdgeToEdge()
         setContent {
             val runtime = (application as BexApplication).runtime

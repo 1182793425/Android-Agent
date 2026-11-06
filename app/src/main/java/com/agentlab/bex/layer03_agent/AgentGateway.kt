@@ -6,8 +6,7 @@ import com.agentlab.bex.layer03_agent.prompt.AgentPromptBuilder
 import com.agentlab.bex.layer04_agent_tools.*
 
 import com.agentlab.bex.layer06_common.model.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
 
 /** 所有对话的统一入口；适配器不能修改原始历史或静默删减上下文。 */
 class AgentGateway(connections: List<AiConnection>, private val capabilities: List<AgentTool> = emptyList(),
@@ -71,20 +70,20 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         val exchanges = mutableListOf<AiToolExchange>()
         val evidence = tools.webEvidence
         val seenCalls = mutableSetOf<String>()
-        var calls = 0
+        var round = 0
         // 整轮使用同一消息 ID，增量不会被列表当成新消息反复插入。
-        for (round in 0..6) {
-            val finish = round == 6 || calls >= 12
+        while (currentCoroutineContext().isActive) {
+            currentCoroutineContext().ensureActive()
             synchronized(progressLock) { currentRound = round; current = AiProgress(""); phase = ConversationPhase.WAITING_MODEL; publish() }
             ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "STARTED")
             val result = try { connection.complete(AiRequest(prefix + messages, settings,
-                tools = tools.definitions, exchanges = exchanges.toList(), finishWithoutTools = finish,
+                tools = tools.definitions, exchanges = exchanges.toList(),
                 onProgress = { progress -> synchronized(progressLock) {
                     current = progress
                     phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.connected && progress.text.isEmpty()))
                         ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
                     publish()
-                } })) } catch (e: Exception) {
+                } })).also { ProtocolTextGuard.validate(it.text) } } catch (e: Exception) {
                     ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", if (e is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED", e); throw e
                 }
             ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "COMPLETED")
@@ -100,7 +99,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 trace = synchronized(progressLock) { committedTrace.toList() + currentTrace().map {
                     if (it.kind == TraceKind.TEXT) it.copy(finalAnswer = true) else it
                 } }, durationMs = (System.nanoTime() - startedAt) / 1_000_000)
-            if (tools.definitions.isEmpty() || finish) throw AiException(ChatFailure.RESPONSE)
+            if (tools.definitions.isEmpty()) throw AiException(ChatFailure.RESPONSE)
             synchronized(progressLock) { committedTrace.addAll(currentTrace()); current = AiProgress("") }
             val results = result.toolCalls.map { call ->
                 if (!seenCalls.add(call.id)) throw AiException(ChatFailure.RESPONSE)
@@ -110,14 +109,12 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                     phase = ConversationPhase.USING_TOOL
                     publish()
                 }
-                val item = if (calls >= 12) tools.error("TURN_TOOL_LIMIT") else {
-                    calls++
-                    tools.execute(call)
-                }
+                val item = tools.execute(call)
                 AiToolResult(call.id, item)
             }
             exchanges.add(AiToolExchange(result.toolCalls, results, result.text, result.reasoning, result.continuation))
+            round++
         }
-        throw AiException(ChatFailure.RESPONSE)
+        throw CancellationException("对话已停止")
     }
 }

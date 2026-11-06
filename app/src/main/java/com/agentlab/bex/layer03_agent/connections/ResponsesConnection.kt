@@ -36,7 +36,7 @@ class ResponsesConnection : JsonProtocolConnection() {
         if (request.tools.isNotEmpty()) body.put("tools", JSONArray().apply {
             request.tools.forEach { tool -> put(JSONObject().put("type", "function").put("name", tool.name)
                 .put("description", tool.description).put("parameters", JSONObject(tool.parameters)).put("strict", false)) }
-        }).put("tool_choice", if (request.finishWithoutTools) "none" else "auto")
+        }).put("tool_choice", "auto")
         ReasoningParameters.apply(body, profile, request.settings.thinking)
         val json = if (request.onProgress != null) StreamingRequest.execute(profile, "/responses", body, request.onProgress)
             else requestJson(profile, "/responses", body)
@@ -62,9 +62,10 @@ class ResponsesConnection : JsonProtocolConnection() {
                 }
             }
         }
-        if (calls.size > 8 || calls.any { it.id.isBlank() || it.name.isBlank() } ||
-            calls.isNotEmpty() && (request.tools.isEmpty() || request.finishWithoutTools) || text.isBlank() && calls.isEmpty())
+        if (calls.any { it.id.isBlank() || it.name.isBlank() } ||
+            calls.isNotEmpty() && request.tools.isEmpty() || text.isBlank() && calls.isEmpty())
             throw AiException(ChatFailure.RESPONSE)
+        ProtocolTextGuard.validate(text.toString())
         return AiReply(text.toString(), profile.providerId, json.optString("model", profile.model), calls,
             reasoning.toString().takeIf { it.isNotBlank() }, output.toString())
     }

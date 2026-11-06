@@ -26,7 +26,7 @@ internal class MessagesStream(private val progress: ((AiProgress) -> Unit)?) : S
             }
             "content_block_start" -> {
                 val index = event.getInt("index")
-                if (message == null || index !in 0..255 || blocks.containsKey(index)) throw AiException(ChatFailure.RESPONSE)
+                if (message == null || index < 0 || blocks.containsKey(index)) throw AiException(ChatFailure.RESPONSE)
                 blocks[index] = event.getJSONObject("content_block")
                 val block = blocks.getValue(index)
                 when (block.optString("type")) {

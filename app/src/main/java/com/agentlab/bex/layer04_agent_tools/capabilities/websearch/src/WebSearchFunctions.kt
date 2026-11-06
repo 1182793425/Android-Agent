@@ -3,6 +3,7 @@ package com.agentlab.bex.layer04_agent_tools.capabilities.websearch.src
 import com.agentlab.bex.layer03_agent.protocol.*
 import com.agentlab.bex.layer04_agent_tools.ToolDefinition
 import com.agentlab.bex.layer04_agent_tools.ToolContext
+import com.agentlab.bex.layer04_agent_tools.ToolFailure
 import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -41,12 +42,15 @@ internal class WebSearchFunctions(private val searchProvider: WebSearchProvider,
         } catch (e: CancellationException) { throw e
         } catch (e: AiException) {
             ExecutionLog.record(context.conversationId, context.turnId, "web:${call.id}", "FAILED:${e.failure}", e)
-            error(call, e.failure.name)
+            failure(call, context, e, e.failure.name)
         } catch (e: org.json.JSONException) {
             ExecutionLog.record(context.conversationId, context.turnId, "web:${call.id}", "FAILED:INVALID_JSON", e)
-            error(call, "INVALID_JSON")
+            failure(call, context, e, "INVALID_JSON")
         }
     }
+    private fun failure(call: AiToolCall, context: ToolContext, error: Throwable, code: String) =
+        WebEvidence(call.name, call.arguments.take(12_000), ToolFailure.result(error, context.settings, code), failed = true)
+
     fun error(call: AiToolCall, code: String): WebEvidence = WebEvidence(call.name, call.arguments.take(12_000),
         JSONObject().put("error", code).put("verified", false).toString(), failed = true)
 }

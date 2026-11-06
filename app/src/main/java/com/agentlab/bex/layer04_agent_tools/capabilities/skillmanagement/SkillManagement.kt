@@ -67,8 +67,8 @@ class SkillManagement(private val repository: SkillRepository) : FunctionCallToo
                 .apply { if (call.name == "create_skill") put("already_exists", !mutation.changed) }
                 .put("enabled", skill.enabled).put("effective_from", "next_turn").put("failed", false).toString()
         } catch (e: CancellationException) { throw e
-        } catch (_: JSONException) { error("INVALID_ARGUMENTS")
-        } catch (_: Exception) { error("SKILL_STORAGE_ERROR") }
+        } catch (e: JSONException) { com.agentlab.bex.layer04_agent_tools.ToolFailure.result(e, context.settings, "INVALID_ARGUMENTS")
+        } catch (e: Exception) { com.agentlab.bex.layer04_agent_tools.ToolFailure.result(e, context.settings, "SKILL_STORAGE_ERROR") }
     }
 
     /** 自动调用名只由显示名生成，重试同一创建请求不会产生新的调用名。 */

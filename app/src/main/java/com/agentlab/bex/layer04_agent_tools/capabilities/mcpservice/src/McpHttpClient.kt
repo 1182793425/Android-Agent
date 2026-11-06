@@ -31,16 +31,24 @@ class McpHttpClient(private val config: CapabilityConfig, private val context: T
             context.reportProgress(ToolProgress(ToolProgressStep.FINISHING))
             val cleanup = ToolContext(context.settings)
             try {
-                withTimeoutOrNull(2_000) {
+                val closed = withTimeoutOrNull(2_000) {
                     cleanup.blockingIo {
-                        HttpTransport.request(config.endpoint, "DELETE", headers(), null,
+                        val response = HttpTransport.request(config.endpoint, "DELETE", headers(), null,
                             cleanup::registerResource, cleanup::ensureActive)
+                        // 不支持终止与会话已不存在无需重试；真实权限或服务故障返回给模型。
+                        if (response.status in setOf(401, 403)) throw SecurityException("MCP 会话终止权限不足: HTTP ${response.status}")
+                        require(response.status in 200..299 || response.status in setOf(404, 405)) {
+                            "MCP 会话终止失败: HTTP ${response.status}"
+                        }
                     }
+                    true
                 }
-            } catch (_: Exception) {
-                // 服务可以拒绝显式终止；本地连接仍在 finally 中关闭。
+                if (closed != true) context.recordCleanupFailure(IllegalStateException("MCP 会话终止超时"))
+            } catch (e: Throwable) {
+                context.recordCleanupFailure(e)
             } finally {
-                cleanup.releaseResources()
+                if (!cleanup.releaseResources()) context.recordCleanupFailure(
+                    cleanup.resourceFailure ?: IllegalStateException("MCP 清理连接关闭失败"))
             }
         }
     }
@@ -84,7 +92,7 @@ class McpHttpClient(private val config: CapabilityConfig, private val context: T
         val response = send(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params), id)
         val message = JSONObject(response)
         require(message.optString("jsonrpc") == "2.0" && message.opt("id")?.toString() == id.toString())
-        require(!message.has("error")) { "MCP 服务返回协议错误" }
+        require(!message.has("error")) { "MCP 服务返回协议错误: ${message.opt("error")}" }
         return message.getJSONObject("result")
     }
 
@@ -99,7 +107,8 @@ class McpHttpClient(private val config: CapabilityConfig, private val context: T
             if (connection.contentType.orEmpty().startsWith("text/event-stream")) readEvent(connection, id)
             else connection.inputStream.use { HttpTransport.readLimited(it, context::ensureActive) }
         }
-        require(response.status in 200..299) { "MCP HTTP 请求失败" }
+        if (response.status in setOf(401, 403)) throw SecurityException("MCP 请求权限不足: HTTP ${response.status}")
+        require(response.status in 200..299) { "MCP HTTP 请求失败: HTTP ${response.status}" }
         response.headers.entries.firstOrNull { it.key.equals("Mcp-Session-Id", true) }?.value?.firstOrNull()?.let {
             require(it.length in 1..1024 && it.all { char -> char.code in 33..126 })
             session = it

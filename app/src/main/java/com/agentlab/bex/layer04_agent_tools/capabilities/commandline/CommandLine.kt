@@ -1,5 +1,6 @@
 package com.agentlab.bex.layer04_agent_tools.capabilities.commandline
 
+import com.agentlab.bex.layer04_agent_tools.ToolFailure
 import com.agentlab.bex.layer04_agent_tools.ToolContext
 import com.agentlab.bex.layer04_agent_tools.ToolDefinition
 import com.agentlab.bex.layer04_agent_tools.types.FunctionCallTool
@@ -96,14 +97,14 @@ class CommandLine(private val executor: CommandLineApi, private val workspaceRoo
         } catch (e: CancellationException) {
             throw e
         } catch (e: JSONException) {
-            error("INVALID_JSON")
+            ToolFailure.result(e, context.settings, "INVALID_JSON")
         } catch (e: IllegalArgumentException) {
-            error("INVALID_ARGUMENTS")
+            ToolFailure.result(e, context.settings, "INVALID_ARGUMENTS")
         } catch (e: SecurityException) {
-            error(e.message?.takeIf { it.startsWith("WORKSPACE_") } ?: "PERMISSION_DENIED")
+            ToolFailure.result(e, context.settings, "PERMISSION_DENIED")
         } catch (e: IOException) {
             com.agentlab.bex.layer06_common.model.ExecutionLog.record(context.conversationId, context.turnId, "shell:${call.id}", "FAILED:COMMAND_IO_ERROR", e)
-            error("COMMAND_IO_ERROR")
+            ToolFailure.result(e, context.settings, "COMMAND_IO_ERROR")
         }
     }
 

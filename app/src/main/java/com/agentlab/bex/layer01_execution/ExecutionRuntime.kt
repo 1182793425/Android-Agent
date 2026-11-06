@@ -35,6 +35,35 @@ class ExecutionRuntime(
     val state = mutable.asStateFlow()
     fun liveState(id: String): kotlinx.coroutines.flow.StateFlow<ChatLiveSnapshot> =
         liveConversations.getOrPut(id) { MutableStateFlow(ChatLiveSnapshot()) }
+    private val confirmationWaiters = mutableMapOf<String, CompletableDeferred<String?>>()
+
+    suspend fun requestActionConfirmation(conversationId: String, turnId: String, operation: String,
+        fields: Map<String, String>, choices: List<ConfirmationChoice> = emptyList()): String? = withContext(Dispatchers.Main.immediate) {
+        currentCoroutineContext().ensureActive()
+        check(mutable.value.conversations.any { it.id == conversationId })
+        check(conversationId !in mutable.value.confirmations)
+        val request = ActionConfirmation(java.util.UUID.randomUUID().toString(), conversationId, turnId, operation, fields, choices)
+        val answer = CompletableDeferred<String?>()
+        confirmationWaiters[request.id] = answer
+        mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations + (conversationId to request))
+        ExecutionLog.record(conversationId, turnId, "confirmation:$operation", "WAITING_USER")
+        try { answer.await().also {
+            ExecutionLog.record(conversationId, turnId, "confirmation:$operation", if (it == null) "USER_DECLINED" else "APPROVED")
+        } } finally {
+            confirmationWaiters.remove(request.id)
+            if (mutable.value.confirmations[conversationId]?.id == request.id)
+                mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - conversationId)
+            answer.cancel()
+        }
+    }
+
+    fun resolveActionConfirmation(id: String, choice: String?) {
+        val request = mutable.value.confirmations[mutable.value.activeId] ?: return
+        if (request.id != id || (choice != null && request.choices.isNotEmpty() && request.choices.none { it.id == choice })) return
+        if (confirmationWaiters[id]?.complete(choice) == true && mutable.value.confirmations[request.conversationId]?.id == id)
+            mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - request.conversationId)
+    }
+
     init { reload() }
     fun reload() {
         if (mutable.value.ready) return
@@ -114,6 +143,10 @@ class ExecutionRuntime(
                     // 表单保存只覆盖本次实际修改，保留排队期间已经提交的独立开关。
                     val merged = normalized.copy(catalogs = latest.catalogs,
                         themeMode = if (normalized.themeMode != baseline.themeMode) normalized.themeMode else latest.themeMode,
+                        searchAppsEnabled = if (normalized.searchAppsEnabled != baseline.searchAppsEnabled) normalized.searchAppsEnabled else latest.searchAppsEnabled,
+                        openAppsEnabled = if (normalized.openAppsEnabled != baseline.openAppsEnabled) normalized.openAppsEnabled else latest.openAppsEnabled,
+                        alarmEnabled = if (normalized.alarmEnabled != baseline.alarmEnabled) normalized.alarmEnabled else latest.alarmEnabled,
+                        calendarEnabled = if (normalized.calendarEnabled != baseline.calendarEnabled) normalized.calendarEnabled else latest.calendarEnabled,
                         commandLineEnabled = if (normalized.commandLineEnabled != baseline.commandLineEnabled)
                             normalized.commandLineEnabled else latest.commandLineEnabled,
                         skillCreationEnabled = if (normalized.skillCreationEnabled != baseline.skillCreationEnabled)
@@ -197,6 +230,20 @@ class ExecutionRuntime(
             latest.copy(enabledCapabilityTypes = if (enabled) latest.enabledCapabilityTypes + type else latest.enabledCapabilityTypes - type)
         }
     }
+    fun setSearchApps(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.SEARCH_APPS) { latest -> latest.copy(searchAppsEnabled = enabled) }
+    }
+    fun setOpenApps(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.OPEN_APP) { latest -> latest.copy(openAppsEnabled = enabled) }
+    }
+
+    fun setAlarm(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.ALARM) { latest -> latest.copy(alarmEnabled = enabled) }
+    }
+    fun setCalendar(enabled: Boolean) {
+        updateCapabilitySetting(CapabilitySettingKey.CALENDAR) { latest -> latest.copy(calendarEnabled = enabled) }
+    }
+
     fun setCommandLine(enabled: Boolean) {
         updateCapabilitySetting(CapabilitySettingKey.COMMAND_LINE) { latest -> latest.copy(commandLineEnabled = enabled) }
     }
