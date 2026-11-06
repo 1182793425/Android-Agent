@@ -77,7 +77,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                         BexSidebarBrand(greeting, onLogoClick = { aboutOpen = true })
                     },
                     recent = {
-                        items(snapshot.conversations, key = { "chat:${it.id}" }, contentType = { "recent" }) { chat ->
+                        items(snapshot.conversations.filter { it.messages.isNotEmpty() }, key = { "chat:${it.id}" }, contentType = { "recent" }) { chat ->
                             val timestamp = chat.messages.lastOrNull()?.createdAt ?: 0L
                             val time = remember(context, timestamp) {
                                 if (timestamp > 0L) DateFormat.getTimeFormat(context).format(Date(timestamp)) else null

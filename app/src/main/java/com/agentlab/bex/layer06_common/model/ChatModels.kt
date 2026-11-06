@@ -3,6 +3,7 @@ package com.agentlab.bex.layer06_common.model
 import java.util.UUID
 
 enum class ChatRole { SYSTEM, USER, ASSISTANT }
+enum class MessageDelivery { COMPLETE, STREAMING, INTERRUPTED }
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: ChatRole,
@@ -18,6 +19,7 @@ data class ChatMessage(
     val trace: List<ConversationTraceNode> = emptyList(),
     val durationMs: Long? = null,
     val systemPrompt: List<String> = emptyList(),
+    val delivery: MessageDelivery = MessageDelivery.COMPLETE,
 )
 data class Conversation(
     val id: String = UUID.randomUUID().toString(),

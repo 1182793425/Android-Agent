@@ -56,8 +56,9 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
                         add(ContextRow("$id:$index", heading, part.replace(chat.id, "[conversation]"), technical))
                     }
                 }
-                messages.forEachIndexed { number, message ->
-                    val heading = "${number + 1} · ${if (message.role == ChatRole.USER) labels[0] else if (message.role == ChatRole.SYSTEM) labels[2] else labels[1]}"
+                messages.asReversed().forEachIndexed { number, message ->
+                    val sentAt = if (message.createdAt > 0) java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z").format(java.time.Instant.ofEpochMilli(message.createdAt).atZone(java.time.ZoneId.systemDefault())) else ""
+                    val heading = "$sentAt · ${number + 1} · ${if (message.role == ChatRole.USER) labels[0] else if (message.role == ChatRole.SYSTEM) labels[2] else labels[1]}"
                     message.systemPrompt.forEachIndexed { index, prompt ->
                         if (prompts.add(prompt)) append("${message.id}:system:$index", labels[2], prompt)
                     }
@@ -100,7 +101,7 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
                 val turns = remember(filtered) { filtered.mapNotNull { it.turnId }.distinct().withIndex().associate { it.value to it.index + 1 } }
                 LazyColumn(Modifier.weight(1f), state = logScroll, contentPadding = PaddingValues(BexStyle.lg), verticalArrangement = Arrangement.spacedBy(BexStyle.md)) {
                     if (filtered.isEmpty()) item { BexText(stringResource(R.string.details_empty_logs)) }
-                    items(filtered, key = { it.id }, contentType = { "log" }) { entry ->
+                    items(filtered.asReversed(), key = { it.id }, contentType = { "log" }) { entry ->
                         val time = remember(entry.time) { SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date(entry.time)) }
                         val stage = stringResource(when (entry.stage.substringBefore(':')) {
                             "model" -> R.string.details_stage_model

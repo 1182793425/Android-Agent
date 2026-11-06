@@ -76,9 +76,11 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 return listOf(ConversationTraceNode("$messageId:r$currentRound:p0", TraceKind.THINKING))
             return parts.mapIndexed { index, part -> ConversationTraceNode("$messageId:r$currentRound:p$index", part.kind, part.text) }
         }
+        val exchanges = mutableListOf<AiToolExchange>()
         fun publish() {
             onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning,
-                trace = committedTrace.toList() + currentTrace(includePending = true)), phase, statuses.values.toList()))
+                trace = committedTrace.toList() + currentTrace(includePending = true),
+                toolExecutions = statuses.values.toList(), toolExchanges = exchanges.map { it.copy(continuation = null) }), phase, statuses.values.toList()))
         }
         val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings, conversationId, messageId, authorize = { authorizeTool(it, conversationId, messageId, settings) }) { status ->
             synchronized(progressLock) {
@@ -91,17 +93,20 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         }
         if (tools.definitions.isNotEmpty() && !connection.supportsToolCalls) throw AiException(ChatFailure.TOOLS_UNAVAILABLE)
         val prefix = AgentPromptBuilder.prefix(settings)
-        val exchanges = mutableListOf<AiToolExchange>()
         val evidence = tools.webEvidence
         val seenCalls = mutableSetOf<String>()
         var round = 0
+        val consecutiveFailures = mutableMapOf<String, Int>()
+        var reportObstacle = false
         // 整轮使用同一消息 ID，增量不会被列表当成新消息反复插入。
         while (currentCoroutineContext().isActive) {
             currentCoroutineContext().ensureActive()
             synchronized(progressLock) { currentRound = round; current = AiProgress(""); phase = ConversationPhase.WAITING_MODEL; publish() }
             ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "STARTED")
-            val result = try { connection.complete(AiRequest(prefix + messages, settings,
-                tools = tools.definitions, exchanges = exchanges.toList(),
+            val stopPrompt = if (reportObstacle) listOf(ChatMessage(role = ChatRole.SYSTEM,
+                text = "同一操作连续失败两次。本轮停止行动，仅根据实际结果报告尝试、障碍和必要下一步，不编造成功。")) else emptyList()
+            val result = try { connection.complete(AiRequest(prefix + stopPrompt + messages, settings,
+                tools = if (reportObstacle) emptyList() else tools.definitions, exchanges = exchanges.toList(),
                 onProgress = { progress -> synchronized(progressLock) {
                     current = progress
                     phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.connected && progress.text.isEmpty()))
@@ -116,14 +121,14 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 if (current.text != result.text || current.reasoning != result.reasoning.orEmpty())
                     current = AiProgress(result.text, result.reasoning.orEmpty())
             }
-            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text, systemPrompt = prefix.map { it.text },
+            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text, systemPrompt = (prefix + stopPrompt).map { it.text },
                 provider = result.provider, model = result.model, webEvidence = evidence.toList(),
                 toolExchanges = exchanges.map { it.copy(continuation = null) }, reasoningText = result.reasoning,
                 toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model,
                 trace = synchronized(progressLock) { committedTrace.toList() + currentTrace().map {
                     if (it.kind == TraceKind.TEXT) it.copy(finalAnswer = true) else it
                 } }, durationMs = (System.nanoTime() - startedAt) / 1_000_000)
-            if (tools.definitions.isEmpty()) throw AiException(ChatFailure.RESPONSE)
+            if (tools.definitions.isEmpty() || reportObstacle) throw AiException(ChatFailure.RESPONSE)
             synchronized(progressLock) { committedTrace.addAll(currentTrace()); current = AiProgress("") }
             val results = result.toolCalls.map { call ->
                 if (!seenCalls.add(call.id)) throw AiException(ChatFailure.RESPONSE)
@@ -133,7 +138,14 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                     phase = ConversationPhase.USING_TOOL
                     publish()
                 }
-                val item = tools.execute(call)
+                val item = if (reportObstacle) org.json.JSONObject().put("error", "REPEATED_FAILURE_STOP")
+                    .put("failed", true).put("reason", "已有操作连续失败两次，剩余动作未执行，请报告障碍").toString()
+                    else tools.execute(call)
+                val outcome = runCatching { org.json.JSONObject(item) }.getOrNull()
+                val failed = outcome?.let { it.optBoolean("failed") || it.has("error") ||
+                    (it.has("exit_code") && it.optInt("exit_code") != 0) } == true
+                consecutiveFailures[call.name] = if (failed) (consecutiveFailures[call.name] ?: 0) + 1 else 0
+                if ((consecutiveFailures[call.name] ?: 0) >= 2) reportObstacle = true
                 AiToolResult(call.id, item)
             }
             exchanges.add(AiToolExchange(result.toolCalls, results, result.text, result.reasoning, result.continuation))

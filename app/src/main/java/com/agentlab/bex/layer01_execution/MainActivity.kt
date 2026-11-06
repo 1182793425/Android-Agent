@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
             } catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(e: Exception) { ExecutionLogAttachmentFailure(e) }
         }
     }
+    private var locationPermissionAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private val locationPermissionLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        locationPermissionAnswer?.complete(result[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true)
+        locationPermissionAnswer = null
+    }
     private var notificationPermissionAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
     private val notificationPermissionLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
         notificationPermissionAnswer?.complete(it); notificationPermissionAnswer = null
@@ -94,6 +99,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        locationPermissionAnswer?.complete(false)
+        (application as BexApplication).locationApi.unbind(this)
         notificationPermissionAnswer?.complete(false)
         calendarPermissionAnswer?.complete(false)
         super.onDestroy()
@@ -104,6 +111,14 @@ class MainActivity : ComponentActivity() {
         setTheme(R.style.Theme_Bex)
         super.onCreate(savedInstanceState)
         GlobalLogging.initialize(applicationContext)
+        (application as BexApplication).locationApi.bind(this) {
+            if (locationPermissionAnswer != null) false else {
+                val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                locationPermissionAnswer = answer
+                try { locationPermissionLauncher.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)); answer.await() }
+                finally { if (locationPermissionAnswer === answer) locationPermissionAnswer = null; answer.cancel() }
+            }
+        }
         (application as BexApplication).fileShare.bind(this)
         (application as BexApplication).calendarApi.bindPermissionRequest(this) {
             if (calendarPermissionAnswer != null) false else {

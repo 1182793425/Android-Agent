@@ -28,7 +28,7 @@ import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.flow.StateFlow
 
-private enum class TimelineRowKind { USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT, ACTIONS }
+private enum class TimelineRowKind { TIME, USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT, ACTIONS }
 private data class TimelineRow(val key: String, val kind: TimelineRowKind, val message: ChatMessage? = null,
     val block: MarkdownRenderBlock? = null, val messageId: String = message?.id.orEmpty(),
     val node: ConversationTraceNode? = null, val status: ToolExecutionStatus? = null,
@@ -107,6 +107,7 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
     val rowGroups = TimelineRowGroups()
     with(rowGroups) {
         timeline.forEach { message -> key(message.id) {
+                if (message.createdAt > 0) add(TimelineRow(message.id + ":time", TimelineRowKind.TIME, message))
                 if (message.role == ChatRole.USER) add(TimelineRow(message.id, TimelineRowKind.USER, message))
                 else {
                     val liveMessage = busy && pending?.id == message.id
@@ -211,7 +212,7 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
             TailLayout(followTail, responding,
                 listState.isScrollInProgress, info.totalItemsCount - 1, overflow)
         }.collect { layout ->
-            if (layout.following && layout.responding && !layout.moving && layout.lastIndex >= 0) {
+            if (layout.following && !layout.moving && layout.lastIndex >= 0) {
                 // 新尾项尚未进入视口时只定位该项；已可见时仅补偿实际溢出像素。
                 if (layout.overflow == null) listState.scrollToItem(layout.lastIndex)
                 else if (layout.overflow > 0) listState.scrollBy(layout.overflow.toFloat())
@@ -262,6 +263,9 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
                 placementSpec = null,
                 fadeOutSpec = if (animateDetails) rowMotion.spec(false) else null)) {
                 when (row.kind) {
+                    TimelineRowKind.TIME -> if (message != null) BexText(
+                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z").format(java.time.Instant.ofEpochMilli(message.createdAt).atZone(java.time.ZoneId.systemDefault())),
+                        Modifier.fillMaxWidth().padding(vertical = BexStyle.sm), color = BexTheme.colors.muted, style = BexTheme.caption)
                     TimelineRowKind.USER -> if (message != null) {
                         Row(Modifier.fillMaxWidth().padding(start = BexStyle.indent), horizontalArrangement = Arrangement.End, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             if (!busy && message.id == messages.lastOrNull()?.id) BexButton(onRetry, enabled = interactive) {
@@ -301,7 +305,13 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
                         }
                     }
                     TimelineRowKind.SUMMARY -> if (message != null) CompletedProcess(message, expanded[row.expansionKey] == true, interactive, toggle)
-                    TimelineRowKind.ACTIONS -> if (message != null) ReplyActions(message, interactive, onSources)
+                    TimelineRowKind.ACTIONS -> if (message != null) Column {
+                        if (message.delivery != MessageDelivery.COMPLETE) {
+                            BexText(stringResource(R.string.reply_interrupted), color = BexTheme.colors.muted)
+                            if (message.id == messages.lastOrNull()?.id && !busy) BexButton(onRetry, enabled = interactive) { BexIcon(R.drawable.ic_retry, stringResource(R.string.chat_retry), tint = BexTheme.colors.error) }
+                        }
+                        ReplyActions(message, interactive, onSources)
+                    }
                     TimelineRowKind.STATUS, TimelineRowKind.THINKING ->
                         TimelineProcessEntry(row, expanded[row.expansionKey] == true, interactive, toggle)
                     TimelineRowKind.DETAIL -> androidx.compose.animation.AnimatedVisibility(

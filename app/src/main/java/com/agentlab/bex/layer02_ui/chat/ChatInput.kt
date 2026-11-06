@@ -41,10 +41,8 @@ internal fun ChatInput(
         if (menuState.current != null) { backInMenu(); true } else false
     }
     LaunchedEffect(interactive) { if (!interactive) menuState.reset() }
-    val thinking = stringResource(thinkingLabel(settings.thinking))
     val actionsExpanded = menuState.isRequested(ACTIONS)
     val approvalExpanded = menuState.isRequested("approval")
-    val thinkingExpanded = menuState.isRequested(THINKING)
     val modelsExpanded = menuState.isRequestedGroup(MODELS)
     val selectedConnection = settings.profiles.firstOrNull { it.id == settings.selectedProfileId }
     val webEnabled = settings.webSearchAndReadEnabled && settings.capabilityEnabled(CapabilityType.FUNCTION_CALL) && settings.webSearch.selected?.tested == true
@@ -62,12 +60,6 @@ internal fun ChatInput(
                 stringResource(if (actionsExpanded) R.string.collapse_actions else R.string.input_actions), expanded = actionsExpanded, compact = true) {
                 BexAnimatedMenuIcon(BexMenuIconKind.ADD, actionsExpanded)
             }
-            BexToolButton(onClick = { menuState.toggle(menus.first { it.id == THINKING }) },
-                description = stringResource(R.string.thinking_control, thinking), enabled = selectionEnabled, expanded = thinkingExpanded, compact = true) {
-                BexText(thinking, style = BexTheme.control)
-                Spacer(Modifier.width(BexStyle.xs))
-                BexAnimatedMenuIcon(BexMenuIconKind.CHEVRON, thinkingExpanded)
-            }
             BexToolButton(onClick = {
                 close()
                 when {
@@ -79,8 +71,7 @@ internal fun ChatInput(
             }, description = stringResource(R.string.web_search), enabled = interactive && selectionEnabled,
                 filled = webEnabled, busy = webSearchBusy, compact = true,
                 modifier = Modifier.semantics { selected = webEnabled; stateDescription = webState }) {
-                BexText(stringResource(R.string.web_search), style = BexTheme.control,
-                    color = if (webEnabled) BexTheme.colors.onAccent else BexTheme.colors.muted)
+                BexIcon(R.drawable.ic_globe, null, tint = if (webEnabled) BexTheme.colors.onAccent else BexTheme.colors.muted)
             }
         },
         trailing = {
@@ -143,21 +134,28 @@ private fun chatMenus(
                 trailing = { BexIcon(R.drawable.ic_chevron_left, null, Modifier.graphicsLayer { rotationZ = arrowRotation }) })
         }
     }) {}
+    val thinkingMenu = BexComposerMenu(THINKING, stringResource(R.string.thinking_title)) {
+        settings.thinkingOptions().forEach { effort ->
+            BexMenuItem(stringResource(thinkingLabel(effort)), { onThinking(effort); close() }, selected = settings.thinking == effort, enabled = enabled)
+        }
+    }
     return listOf(
-        BexComposerMenu(ACTIONS, stringResource(R.string.input_actions)) {
-            BexMenuItem(stringResource(R.string.voice_input), { close(); onVoiceInput() }, enabled = enabled, leading = { BexIcon(R.drawable.ic_lightbulb, null) })
-            BexMenuItem(stringResource(R.string.action_file), {}, enabled = false,
-                subtitle = stringResource(R.string.coming_soon), leading = { BexIcon(R.drawable.ic_file, null, tint = BexTheme.colors.muted) })
-            BexMenuItem(stringResource(R.string.action_folder), {}, enabled = false,
-                subtitle = stringResource(R.string.coming_soon), leading = { BexIcon(R.drawable.ic_folder, null, tint = BexTheme.colors.muted) })
-        },
-        connections,
-        BexComposerMenu(THINKING, stringResource(R.string.thinking_title)) {
-            settings.thinkingOptions().forEach { effort ->
-                BexMenuItem(stringResource(thinkingLabel(effort)), onClick = { if (effort != settings.thinking) { onThinking(effort); close() } },
-                    selected = settings.thinking == effort, enabled = enabled)
+        BexComposerMenu("approval", stringResource(R.string.approval_title)) {
+            ApprovalMode.entries.forEach { mode ->
+                BexMenuItem(stringResource(approvalModeLabel(mode)), { onApprovalMode(mode); close() }, selected = settings.approvalMode == mode, enabled = !approvalBusy)
+            }
+            if (settings.approvalMode == ApprovalMode.REVIEW) settings.profiles.forEach { profile ->
+                BexMenuItem(profile.connectionName(), { onReviewer(profile.id); close() }, subtitle = stringResource(R.string.approval_reviewer_label), selected = settings.approvalReviewerId == profile.id, enabled = !approvalBusy)
             }
         },
+        BexComposerMenu(ACTIONS, stringResource(R.string.input_actions)) {
+            BexMenuItem(stringResource(R.string.thinking_title), { navigate(thinkingMenu) }, subtitle = stringResource(thinkingLabel(settings.thinking)), enabled = enabled)
+            BexMenuItem(stringResource(R.string.voice_input), { close(); onVoiceInput() }, enabled = enabled, leading = { BexIcon(R.drawable.ic_lightbulb, null) })
+            BexMenuItem(stringResource(R.string.action_file), { close(); onPickFile() }, enabled = enabled, leading = { BexIcon(R.drawable.ic_file, null, tint = BexTheme.colors.muted) })
+            BexMenuItem(stringResource(R.string.action_folder), { close(); onPickFolder() }, enabled = enabled, leading = { BexIcon(R.drawable.ic_folder, null, tint = BexTheme.colors.muted) })
+        },
+        connections,
+        thinkingMenu,
     )
 }
 

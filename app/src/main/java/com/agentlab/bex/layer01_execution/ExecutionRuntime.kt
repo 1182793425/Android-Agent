@@ -127,7 +127,7 @@ class ExecutionRuntime(
         mutable.value = mutable.value.copy(failure = null)
         scope.launch {
             try {
-                val loadedConversations = withContext(Dispatchers.IO) { chats.load() }.ifEmpty { listOf(Conversation()) }
+                val loadedConversations = listOf(Conversation()) + withContext(Dispatchers.IO) { chats.load() }.filter { it.messages.isNotEmpty() }
                 val settings = withContext(Dispatchers.IO) { runCatching { settingsStore.load() } }
                 val loadedSettings = settings.getOrDefault(AiSettings(themeMode = mutable.value.settings.themeMode))
                 val conversations = loadedConversations.map { chat ->
@@ -145,8 +145,13 @@ class ExecutionRuntime(
             } catch (e: Exception) { mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE) }
         }
     }
+    private val checkpoints = mutableMapOf<String, ChatMessage>()
     private suspend fun persist(conversations: List<Conversation>) = storageLock.withLock {
-        withContext(Dispatchers.IO) { chats.save(conversations) }
+        val current = if (mutable.value.ready) mutable.value.conversations else conversations
+        val durable = current.filter { it.messages.isNotEmpty() }.map { chat ->
+            checkpoints[chat.id]?.takeIf { partial -> chat.messages.none { it.id == partial.id } }?.let { chat.copy(messages = chat.messages + it) } ?: chat
+        }
+        withContext(Dispatchers.IO) { chats.save(durable) }
     }
     fun select(id: String) {
         if (mutable.value.activeId == id) return
@@ -611,7 +616,10 @@ class ExecutionRuntime(
     }
     fun retry() {
         val active = mutable.value.active ?: return
-        if (active.id !in mutable.value.busyIds && active.messages.lastOrNull()?.role == ChatRole.USER) start(active)
+        if (active.id !in mutable.value.busyIds) {
+            val retry = active.copy(messages = active.messages.dropLastWhile { it.delivery != MessageDelivery.COMPLETE })
+            if (retry.messages.lastOrNull()?.role == ChatRole.USER) start(retry)
+        }
     }
     private fun requestTitle(chat: Conversation, settings: AiSettings) {
         if (chat.title.isNotBlank() || titleJobs.containsKey(chat.id)) return
@@ -648,16 +656,27 @@ class ExecutionRuntime(
             // IO 线程只投递快照；主线程合并更新，限制重组频率且不积压 token 事件。
             val progress = Channel<AgentProgress>(Channel.CONFLATED)
             val latest = java.util.concurrent.atomic.AtomicReference<AgentProgress?>()
+            var lastCheckpoint = 0L
             val renderer = launch {
                 for (update in progress) {
                     if (chat.id in mutable.value.busyIds) mutableLive.value = ChatLiveSnapshot(
                         ConversationExecutionStatus(chat.id, messageId, update.phase, update.tools), update.message)
+                    update.message?.let { partial ->
+                        checkpoints[chat.id] = partial.copy(delivery = MessageDelivery.STREAMING)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastCheckpoint >= 1000) {
+                            lastCheckpoint = now
+                            try { persist(mutable.value.conversations) }
+                            catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { ExecutionLog.record(chat.id, messageId, "checkpoint", "FAILED", e) }
+                        }
+                    }
                     delay(50)
                 }
             }
             try {
                 try { persist(mutable.value.conversations) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
-                val reply = agent.reply(chat.messages, settings, messageId, conversationId = chat.id) { latest.set(it); progress.trySend(it) }
+                val reply = agent.reply(chat.messages.filter { it.delivery == MessageDelivery.COMPLETE }, settings, messageId, conversationId = chat.id) { latest.set(it); progress.trySend(it) }
                     .copy(durationMs = (System.nanoTime() - startedAt) / 1_000_000)
                 renderer.cancelAndJoin()
                 val updated = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + reply) else it }
@@ -683,6 +702,17 @@ class ExecutionRuntime(
                     (chat.id to ((e as? AiException)?.failure ?: ChatFailure.RESPONSE)))
             } finally {
                 progress.close(); renderer.cancel()
+                withContext(NonCancellable) {
+                    renderer.join()
+                    val partial = latest.get()?.message
+                    if (partial != null && mutable.value.conversations.any { it.id == chat.id && it.messages.none { message -> message.id == messageId } }) {
+                        val interrupted = partial.copy(delivery = MessageDelivery.INTERRUPTED, toolExecutions = latest.get()?.tools.orEmpty().map { if (it.active) it.copy(phase = ToolExecutionPhase.CANCELLED) else it })
+                        mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + interrupted) else it })
+                        checkpoints.remove(chat.id)
+                        try { persist(mutable.value.conversations) } catch (e: Exception) { ExecutionLog.record(chat.id, messageId, "checkpoint", "FAILED", e) }
+                    }
+                    checkpoints.remove(chat.id)
+                }
                 mutableLive.value = mutableLive.value.copy(message = null)
                 mutable.value = mutable.value.copy(busyIds = mutable.value.busyIds - chat.id)
                 replyJobs.remove(chat.id)
@@ -691,7 +721,7 @@ class ExecutionRuntime(
         replyJobs[chat.id] = job
         job.start()
     }
-    /** 取消当前轮会立即关闭网络连接，保留用户消息供重试，不保存不完整回答。 */
+    /** 取消当前轮关闭连接，并保存已收到的公开内容，标记中断供重试。 */
     fun stopReply() {
         val id = mutable.value.activeId ?: return
         replyJobs[id]?.cancel()

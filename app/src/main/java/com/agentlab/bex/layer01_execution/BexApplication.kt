@@ -47,12 +47,15 @@ class BexApplication : Application() {
     lateinit var documents: com.agentlab.bex.layer05_androidapi.DocumentApi
         private set
     private val backgroundScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    lateinit var locationApi: com.agentlab.bex.layer05_androidapi.LocationApi
+        private set
     lateinit var calendarApi: CalendarApi
         private set
     lateinit var runtime: ExecutionRuntime
         private set
     override fun onCreate() {
         super.onCreate()
+        locationApi = com.agentlab.bex.layer05_androidapi.LocationApi(this)
         calendarApi = CalendarApi(this)
         val alarmApi = AlarmApi(this)
         val approval: ToolApproval =
@@ -72,6 +75,7 @@ class BexApplication : Application() {
             override suspend fun cancel(conversation: String, id: String) = tasks.cancel(conversation, id)
         }
         val capabilities = listOf(
+            com.agentlab.bex.layer04_agent_tools.capabilities.location.GetCurrentLocation(locationApi),
             com.agentlab.bex.layer04_agent_tools.capabilities.documenttree.ListAuthorizedDocuments(documentTree),
             com.agentlab.bex.layer04_agent_tools.capabilities.documenttree.ReadAuthorizedText(documentTree),
             com.agentlab.bex.layer04_agent_tools.capabilities.documenttree.WriteAuthorizedText(documentTree),

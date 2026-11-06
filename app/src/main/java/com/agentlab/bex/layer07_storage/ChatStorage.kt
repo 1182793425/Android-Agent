@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Canonical message payloads are chunked so web evidence cannot overflow a single CursorWindow row. */
-class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversations.db", null, 4) {
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversations.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         // Keep the old empty column to make the v1 migration explicit and transactional.
         db.execSQL("CREATE TABLE conversations (id TEXT PRIMARY KEY, position INTEGER NOT NULL, messages TEXT NOT NULL DEFAULT '[]')")
@@ -18,7 +18,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         db.execSQL("ALTER TABLE conversations ADD COLUMN title TEXT NOT NULL DEFAULT ''")
     }
     private fun createMessageTables(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE chat_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, position INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE chat_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, position INTEGER NOT NULL, mutable INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX chat_messages_order ON chat_messages(conversation_id, position)")
         db.execSQL("CREATE TABLE chat_message_chunks (message_id TEXT NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(message_id, part))")
     }
@@ -49,6 +49,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
             db.execSQL("UPDATE conversations SET messages = '[]'")
         }
         if (oldVersion < 3) db.execSQL("ALTER TABLE conversations ADD COLUMN selection TEXT")
+        if (oldVersion in 2..4) db.execSQL("ALTER TABLE chat_messages ADD COLUMN mutable INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 4) db.execSQL("ALTER TABLE conversations ADD COLUMN title TEXT NOT NULL DEFAULT ''")
     }
     fun load(): List<Conversation> {
@@ -82,17 +83,18 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
     private fun decode(item: JSONObject): ChatMessage = ChatMessage(
         item.getString("id"), ChatRole.valueOf(item.getString("role")), item.getString("text"),
         item.optString("provider").takeIf { it.isNotEmpty() }, item.optString("model").takeIf { it.isNotEmpty() },
+        delivery = runCatching { MessageDelivery.valueOf(item.optString("delivery", "COMPLETE")) }.getOrDefault(MessageDelivery.COMPLETE).let { if (it == MessageDelivery.STREAMING) MessageDelivery.INTERRUPTED else it },
         createdAt = item.optLong("createdAt", 0L), webEvidence = ChatEvidenceJson.readWeb(item.optJSONArray("webEvidence")),
         toolExchanges = ChatEvidenceJson.readTrace(item.optJSONArray("toolExchanges")),
         reasoningText = item.optString("reasoningText").takeIf { it.isNotEmpty() },
         requestedModel = item.optString("requestedModel").takeIf { it.isNotEmpty() },
-        toolExecutions = ToolExecutionJson.read(item.optJSONArray("toolExecutions")),
+        toolExecutions = ToolExecutionJson.read(item.optJSONArray("toolExecutions")).map { if (item.optString("delivery", "COMPLETE") != "COMPLETE" && it.active) it.copy(phase = ToolExecutionPhase.CANCELLED) else it },
         trace = ConversationTraceJson.read(item.optJSONArray("trace")),
         systemPrompt = item.optJSONArray("systemPrompt")?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty(),
         durationMs = if (item.has("durationMs") && !item.isNull("durationMs")) item.optLong("durationMs").coerceAtLeast(0) else null,
     )
     private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
-        .put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
+        .put("delivery", message.delivery.name).put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
         .put("webEvidence", ChatEvidenceJson.writeWeb(message.webEvidence)).put("toolExchanges", ChatEvidenceJson.writeTrace(message.toolExchanges))
         .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")
         .put("toolExecutions", ToolExecutionJson.write(message.toolExecutions))
@@ -101,7 +103,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
     private fun writeMessage(db: SQLiteDatabase, conversationId: String, position: Int, item: JSONObject) {
         val id = item.getString("id")
         db.insertOrThrow("chat_messages", null, ContentValues().apply {
-            put("id", id); put("conversation_id", conversationId); put("position", position)
+            put("id", id); put("conversation_id", conversationId); put("position", position); put("mutable", if (item.optString("delivery", "COMPLETE") == "COMPLETE") 0 else 1)
         })
         val payload = item.toString()
         var offset = 0
@@ -119,10 +121,11 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         val db = writableDatabase
         db.beginTransaction()
         try {
-            // 已落盘消息不可变：只写新增消息，避免每次切换模型重写全部正文和工具输出。
+            // 完整消息保持不可变；检查点和中断消息允许以稳定 ID 更新为最终结果。
             val existing = db.rawQuery("SELECT id FROM chat_messages", null).use { cursor ->
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
             }
+            val changing = db.rawQuery("SELECT id FROM chat_messages WHERE mutable = 1", null).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
             val retained = conversations.flatMap { it.messages }.mapTo(hashSetOf()) { it.id }
             (existing - retained).forEach { id ->
                 db.delete("chat_message_chunks", "message_id = ?", arrayOf(id))
@@ -136,7 +139,11 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
                         .put("modelId", it.modelId).put("thinking", it.thinking.name).toString()) }
                 })
                 chat.messages.forEachIndexed { index, message ->
-                    if (message.id !in existing) writeMessage(db, chat.id, index, encode(message))
+                    if (message.id in changing) {
+                        db.delete("chat_message_chunks", "message_id = ?", arrayOf(message.id))
+                        db.delete("chat_messages", "id = ?", arrayOf(message.id))
+                    }
+                    if (message.id !in existing || message.id in changing) writeMessage(db, chat.id, index, encode(message))
                 }
             }
             db.setTransactionSuccessful()

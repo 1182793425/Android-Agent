@@ -380,4 +380,6 @@
     <string name="approval_allow_hint">Skip app action approval; system permissions and target choices still need you.</string>
     <string name="confirm_preview_truncated">Parameter preview truncated</string>
     <string name="delete_task_record">Delete task record</string>
+    <string name="approval_reviewer_label">Review connection (automatic review only)</string>
+    <string name="reply_interrupted">Interrupted — the received portion has been saved</string>
 </resources>
