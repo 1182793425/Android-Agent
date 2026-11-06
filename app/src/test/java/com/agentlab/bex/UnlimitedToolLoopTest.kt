@@ -14,6 +14,7 @@ class UnlimitedToolLoopTest {
     @Test fun continuesPastSixRoundsAndTwelveCallsIncludingToolFailure() = runBlocking {
         var executed = 0
         val tool = object : FunctionCallTool {
+            override val approvalRequired = false
             override val id = "sample"
             override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(ToolDisplayKind.OTHER)
             override fun discover(settings: AiSettings) = listOf(ToolDefinition("sample", "sample", """{"type":"object"}"""))

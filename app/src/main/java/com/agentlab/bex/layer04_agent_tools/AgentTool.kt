@@ -100,6 +100,9 @@ class ToolContext(
 
 /** 所有能力共用的注册、发现与调用契约。 */
 interface AgentTool {
+    /** 写操作必须经统一批准；自行展示具体确认的能力可声明已内部处理。 */
+    val approvalRequired: Boolean get() = true
+    val approvalHandledInternally: Boolean get() = false
     /** 能力注册标识，须在注册表中唯一。 */
     val id: String
 

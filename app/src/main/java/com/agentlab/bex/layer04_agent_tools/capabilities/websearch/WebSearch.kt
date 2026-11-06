@@ -11,6 +11,7 @@ class WebSearch(
     private val searchProviders: List<WebSearchProvider> = listOf(DeepSeekWebSearchProvider()),
     private val timeoutMs: Long = 60_000L,
 ) : FunctionCallTool {
+    override val approvalRequired = false
     private val adapters = searchProviders.associateBy { it.protocolId }.also { require(it.size == searchProviders.size) }
     override val id = "websearch"
     override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(

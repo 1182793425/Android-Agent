@@ -18,7 +18,7 @@ object ToolInvocationPreview {
                 else -> value
             }
         }
-        (clean(JSONObject(arguments.take(12_000)), 0) as JSONObject).toString(2)
+        (clean(JSONObject(arguments.take(128_000)), 0) as JSONObject).toString(2)
     }.getOrDefault("{}").take(12_000)
     fun sanitize(text: String, settings: AiSettings, limit: Int = 12_000): String {
         val secrets = settings.profiles.map { it.apiKey } + settings.webSearch.sources.map { it.apiKey } +
@@ -26,7 +26,7 @@ object ToolInvocationPreview {
                 val headers = JSONObject(config.headers)
                 headers.keys().asSequence().map { headers.optString(it) }.toList()
             }.getOrDefault(emptyList()) }
-        var safe = text.take(limit)
+        var safe = text
         secrets.filter { it.isNotBlank() }.sortedByDescending { it.length }.forEach { safe = safe.replace(it, "[redacted]") }
         safe = safe.replace(Regex("(?i)(bearer\\s+)[^\\s\\\"']+"), "$1[redacted]")
         safe = safe.replace(Regex("(?i)((?:api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*)[^\\s,;]+"), "$1[redacted]")

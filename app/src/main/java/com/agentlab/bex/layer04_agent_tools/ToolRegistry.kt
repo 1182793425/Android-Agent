@@ -8,6 +8,7 @@ import org.json.JSONObject
 class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettings,
     private val conversationId: String? = null,
     private val turnId: String? = null,
+    private val authorize: suspend (ToolCall) -> Boolean = { false },
     private val onStatus: (ToolExecutionStatus) -> Unit = {}) {
     private val operations = linkedMapOf<String, AgentTool>()
     val definitions: List<ToolDefinition>
@@ -56,10 +57,14 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
 
     private suspend fun executeRegistered(call: ToolCall, capability: AgentTool?, reporter: ToolExecutionReporter): String = coroutineScope {
         reporter.update(ToolExecutionPhase.STARTING)
-        if (capability == null || call.arguments.length > 12_000) {
+        if (capability == null || call.arguments.length > 128_000) {
             val code = if (capability == null) "UNKNOWN_TOOL" else "INVALID_ARGUMENTS"
             reporter.update(ToolExecutionPhase.FAILED, error = code)
             return@coroutineScope error(code)
+        }
+        if (capability.approvalRequired && !capability.approvalHandledInternally && !authorize(call)) {
+            reporter.update(ToolExecutionPhase.FAILED, error = "USER_DECLINED")
+            return@coroutineScope error("USER_DECLINED")
         }
         val key = call.name to call.arguments
         val allowCache = capability.cacheWithinTurn(call.name)

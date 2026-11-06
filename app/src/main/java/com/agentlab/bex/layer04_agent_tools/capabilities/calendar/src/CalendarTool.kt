@@ -16,6 +16,7 @@ class CalendarInvocation(call: ToolCall, context: ToolContext, approve: ToolAppr
 /** 每个子类仅注册一个提供给模型的操作；统一检查开关、参数和异常。 */
 abstract class CalendarTool(private val definition: ToolDefinition, private val api: CalendarActions,
     private val approve: ToolApproval, private val requiresPermission: Boolean = true) : FunctionCallTool {
+    final override val approvalHandledInternally = true
     final override val id get() = definition.name
     final override fun timeoutMillis(call: ToolCall) = 300_000L
     final override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(ToolDisplayKind.CALENDAR)

@@ -16,8 +16,8 @@ import com.agentlab.bex.layer06_common.model.ActionConfirmation
 internal fun ActionConfirmationInput(request: ActionConfirmation, interactive: Boolean,
     onResolve: (String, String?) -> Unit, modifier: Modifier = Modifier) {
     var selected by rememberSaveable(request.id) { mutableStateOf(request.choices.firstOrNull()?.id ?: "confirm") }
-    BexPanel(modifier, color = BexTheme.colors.selected, shape = BexShapes.panel) {
-        Column(Modifier.padding(BexStyle.md), verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
+    BexPanel(modifier, color = BexTheme.colors.panel, shape = BexShapes.panel) {
+        Column(Modifier.padding(BexStyle.lg), verticalArrangement = Arrangement.spacedBy(BexStyle.md)) {
             BexText(stringResource(when (request.operation) {
                 "create_alarm" -> R.string.confirm_alarm
                 "update_calendar_event" -> R.string.confirm_update_event
@@ -26,12 +26,16 @@ internal fun ActionConfirmationInput(request: ActionConfirmation, interactive: B
                 "dismiss_alarm" -> R.string.confirm_dismiss_alarm
                 "snooze_alarm" -> R.string.confirm_snooze_alarm
                 "calendar_permission" -> R.string.confirm_calendar_permission
-                else -> R.string.confirm_calendar
+                "create_calendar_event" -> R.string.confirm_calendar
+                else -> R.string.confirm_action
             }), style = BexTheme.heading)
             Column(Modifier.fillMaxWidth().heightIn(max = BexStyle.menuMax).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
                 request.fields.forEach { (key, raw) ->
                     val label = stringResource(when (key) {
+                        "preview_truncated" -> R.string.confirm_preview_truncated
+                        "operation" -> R.string.confirm_operation
+                        "arguments" -> R.string.confirm_arguments
                         "previous" -> R.string.confirm_previous
                         "minutes" -> R.string.confirm_snooze_minutes
                         "time" -> R.string.confirm_time
@@ -49,7 +53,10 @@ internal fun ActionConfirmationInput(request: ActionConfirmation, interactive: B
                             raw.split(',').mapNotNull { it.toIntOrNull() }.joinToString("、") { names[it % 7 + 1] }
                         }
                     } else raw
-                    if (value.isNotBlank()) BexText("$label：$value", style = BexTheme.caption)
+                    if (value.isNotBlank()) Column(verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
+                        BexText(label, style = BexTheme.caption, color = BexTheme.colors.muted)
+                        BexText(value, style = BexTheme.body)
+                    }
                 }
                 if (request.choices.isNotEmpty()) {
                     BexText(stringResource(R.string.confirm_choose_calendar), style = BexTheme.caption)

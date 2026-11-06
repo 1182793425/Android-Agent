@@ -11,6 +11,7 @@ class AlarmInvocation(call: ToolCall, context: ToolContext, approve: ToolApprova
 /** 每个子类仅注册一个提供给模型的操作；统一检查开关、参数和异常。 */
 abstract class AlarmTool(private val definition: ToolDefinition, private val api: AlarmActions,
     private val approve: ToolApproval) : FunctionCallTool {
+    final override val approvalHandledInternally = true
     final override val id get() = definition.name
     final override fun timeoutMillis(call: ToolCall) = 300_000L
     final override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(ToolDisplayKind.ALARM)

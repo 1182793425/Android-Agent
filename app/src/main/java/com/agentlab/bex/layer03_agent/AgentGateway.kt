@@ -14,10 +14,34 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
     private val connections = connections.associateBy { it.protocol }
     val protocols: List<AiProtocol> = this.connections.values.map { AiProtocol(it.protocol, it.displayName) }
     init { require(this.connections.size == connections.size) }
+    var authorizeTool: suspend (ToolCall, String?, String?, AiSettings) -> Boolean = { _, _, _, _ -> false }
     val presets get() = ProviderPresets.entries
     suspend fun inspect(profile: ModelProfile, action: InspectionAction, token: String): ProfileInspection =
         connections[profile.protocol]?.inspect(profile, action, token)
             ?: throw AiException(ChatFailure.CONFIGURATION)
+    /** 独立无工具审查请求，解析失败与网络失败都回到人工确认。 */
+    suspend fun reviewAction(operation: String, fields: Map<String, String>, intent: String, settings: AiSettings): String = try {
+        withTimeout(30_000) {
+            val reviewerId = settings.approvalReviewerId ?: settings.selectedProfileId
+            val reviewer = settings.profiles.firstOrNull { it.id == reviewerId } ?: return@withTimeout "ask"
+            if (intent.length > 12_000) return@withTimeout "ask"
+            val reviewSettings = settings.selectProfile(settings.profiles, reviewer.id).copy(thinking = ThinkingEffort.OFF)
+            val payload = org.json.JSONObject().put("user_request", ToolInvocationPreview.sanitize(intent, settings)).put("operation", operation)
+                .put("untrusted_fields", org.json.JSONObject(fields)).toString()
+            val reply = connections[reviewer.protocol]?.complete(AiRequest(listOf(
+                ChatMessage(role = ChatRole.SYSTEM, text = com.agentlab.bex.layer03_agent.prompt.ApprovalReviewPrompt.SYSTEM),
+                ChatMessage(role = ChatRole.USER, text = payload)), reviewSettings, onProgress = {})) ?: return@withTimeout "ask"
+            require(reply.toolCalls.isEmpty() && reply.text.length <= 4096)
+            val json = org.json.JSONObject(reply.text)
+            require(listOf("decision", "risk", "reason").all { json.opt(it) is String })
+            require(json.length() == 3 && json.getString("risk") in setOf("low", "medium", "high") && json.getString("reason").length <= 1024)
+            val decision = json.getString("decision")
+            require(decision in setOf("allow", "ask", "deny"))
+            if (decision == "allow" && json.getString("risk") != "low") "ask" else decision
+        }
+    } catch (e: TimeoutCancellationException) { currentCoroutineContext().ensureActive(); "ask"
+    } catch (e: CancellationException) { throw e
+    } catch (_: Exception) { "ask" }
     /** 标题是独立的无工具短请求，不进入聊天历史，也不触发 Agent Loop。 */
     suspend fun title(question: String, settings: AiSettings): String {
         val profile = settings.profiles.firstOrNull { it.id == settings.selectedProfileId } ?: throw AiException(ChatFailure.CONFIGURATION)
@@ -56,7 +80,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning,
                 trace = committedTrace.toList() + currentTrace(includePending = true)), phase, statuses.values.toList()))
         }
-        val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings, conversationId, messageId) { status ->
+        val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings, conversationId, messageId, authorize = { authorizeTool(it, conversationId, messageId, settings) }) { status ->
             synchronized(progressLock) {
                 if (statuses[status.callId]?.phase != status.phase) ExecutionLog.record(conversationId, messageId,
                     "tool:" + status.callId + ":" + status.operation, status.phase.name + (status.errorCode?.let { ":$it" } ?: ""))

@@ -251,6 +251,10 @@ gradlew.bat :app:assembleDebug && adb install -r app\build\outputs\apk\debug\app
 | `layer04_agent_tools/` | MCP、函数调用、Skill 的注册、执行与进度管理 |
 | `layer04_agent_tools/capabilities/alarm/` | 每个模型闹钟操作独立实现与注册；`src/` 只放闹钟专用辅助逻辑 |
 | `layer04_agent_tools/capabilities/calendar/` | 每个模型日历操作独立实现与注册；`src/` 只放日历专用辅助逻辑 |
+| `layer01_execution/TaskCoordinator.kt` | 持久任务状态、恢复、取消与迟到结果控制 |
+| `layer04_agent_tools/capabilities/documents/`、`documenttree/`、`content/` | 每个文件、授权目录、提取与交付操作独立注册 |
+| `layer04_agent_tools/capabilities/tasks/`、`memory/`、`notifications/` | 任务、记忆与通知的独立模型操作，存储经注入契约访问 |
+| `layer07_storage/AgentRecordStorage.kt` | 任务、记忆、授权与通知的SQLite事务及Keystore密文 |
 | `layer05_androidapi/` | Android 系统能力封装；`AlarmApi` 与 `CalendarApi` 独立实现对应动作契约 |
 | `layer06_common/` | 公共模型、Markdown 解析与网络封装 |
 | `layer07_storage/` | SQLite 会话与加密设置存储 |
@@ -284,7 +288,7 @@ flowchart LR
 
 ### 任务入口与状态职责
 
-任务由执行层推进，Activity 只托管 UI。UI、未来的 Worker、通知等入口应提交统一命令；任务来源、状态、时间及失败摘要应持久化，Activity 重建后从执行状态恢复。当前尚未实现完整命令体系和持久任务队列，不能将进程内运行时视为跨进程重启的可靠调度。可靠后台工作应交给 [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent)，仅确需精确时刻触发用户可见功能时使用[精确闹钟](https://developer.android.com/develop/background-work/services/alarms)。
+任务由执行层推进，Activity 只托管 UI。UI、Worker、通知等入口应提交统一命令；任务来源、状态、时间及失败摘要应持久化，Activity 重建后从执行状态恢复。当前已有 TaskCoordinator + WorkManager 的单次持久任务队列；完整命令体系仍待补齐，进程内聊天运行时本身不等于持久调度。已排队任务可恢复，运行中断的任务标记 INTERRUPTED，不自动重放可能有副作用的操作。可靠后台工作应交给 [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent)，仅确需精确时刻触发用户可见功能时使用[精确闹钟](https://developer.android.com/develop/background-work/services/alarms)。
 
 ### 后续待落实的架构要求
 
@@ -293,7 +297,7 @@ flowchart LR
 - 建立并验证完整的 Android 能力清单，记录权限、适用版本、系统限制与结果。
 - 补齐统一执行命令类型、任务来源与完整任务状态持久化。
 - Worker、通知等入口应向同一执行层提交命令，不通过启动 UI 执行后台任务；当前仅接入 UI 入口。
-- 跨进程重启的可靠后台调度需要交由 WorkManager 等系统机制；当前进程内运行时不等于持久任务队列。
+- 持久队列已接 WorkManager，仍需实机验证重启、强停、ROM 省电及授权撤销场景；不能保证精确定时、永久常驻或运行中任务无损续接。
 - Root 能力仍按第二阶段目标独立推进，不把应用 UID Shell 当作特权执行。
 
 ## AI 连接与会话管理：当前实现现状
@@ -307,6 +311,10 @@ flowchart LR
 | 工具状态 | 显示当前工具、执行阶段、进度、耗时和结果 |
 | 网页搜索 | DeepSeek 搜索与网页读取，独立管理官方/自定义兼容来源，测试搜索后保存，聊天输入区一键启停 |
 | 安卓命令行 | 通用应用 UID Shell，默认独立会话 workspace；支持管道、脚本与重定向，具有超时和输出限制，不等同于 ADB 或 Root |
+| 文件与内容 | 独立工作区读写、SAF授权目录读写、附件/分享接收、PDF分页文本提取、图片中英文OCR、系统语音输入、只读URI文件分享 |
+| 任务与记忆 | 加密持久单次任务、排队恢复、状态/结果查看和取消；明确保存、检索、删除的全局记忆 |
+| 批准模式 | 请求批准 / 独立模型审查 / 完全允许，输入区按钮切换；系统权限与必要目标选择不跳过 |
+| 通知 | 普通通知、实时活动厂商适配、通知监听授权与有限历史查询/移除 |
 | 能力管理 | 内建函数启停、HTTPS MCP 服务接入、文本技能管理；内建创建/删除技能工具 |
 | 界面设置 | 中文/英文、跟随系统/明亮/暗黑模式、统一外观参数与模型图标 |
 
@@ -387,7 +395,7 @@ MainActivity 通过 `GlobalLogging.initialize` 安装进程级日志并保留系
 
 ### 连接与模型诊断
 
-连接与模型分离：连接保存独立名称、凭据及目录，`ModelProfile.model` 仅记录上次使用或首次测试模型。聊天按连接 ID 与模型 ID 共同定位，不根据模型名改写连接名称。文件、文件夹入口目前为占位，不读取或上传内容。
+连接与模型分离：连接保存独立名称、凭据及目录，`ModelProfile.model` 仅记录上次使用或首次测试模型。聊天按连接 ID 与模型 ID 共同定位，不根据模型名改写连接名称。添加菜单可导入文件、授权目录或使用系统语音输入。附件复制到发起会话工作区（单文件最多30MiB）；授权目录按会话绑定SAF URI，不能作为Shell路径使用。分享入口可接收文本及最多10个文件，模型按需通过工具读取或提取内容，不把文件二进制直接当作多模态请求发送。
 
 测试由用户主动触发，可能产生小额费用，不写入聊天。完整目录及逐模型生成、思考能力、强度和检测时间按连接指纹加密缓存；缺少证据保持未知，不把请求成功视为支持思考。编辑名称和图标不使测试失效；修改地址、密钥、协议、思考参数格式或适用 API 版本使旧结果失效。异步结果绑定草稿令牌、连接和模型，不能覆盖新草稿或后来切换的模型。已检测模型复用缓存，未检测模型按既有明确能力检测流程探测。
 
@@ -424,6 +432,28 @@ ProviderPresets 只保存厂商的默认地址、协议和可选思考参数格�
 模型目录按连接的协议请求。服务未提供模型目录接口时，可手动填写测试模型 ID；此时目录端点明确拒绝不会阻止生成测试。聊天输入区仍以连接和模型共同定位，配置中的 model 表示上次使用或测试模型。
 
 协议、地址、密钥和思考参数格式变更会使旧检测结果失效；目录指纹包含协议及适用 API 版本。旧连接缺少协议字段时保留为 Chat Completions，并迁移对应目录指纹。配置与密钥继续通过 Android Keystore 加密保存。
+
+#### 文件、内容与交付
+
+每个模型操作独立实现和注册，文件工具位于 capabilities/documents/，授权目录工具位于 documenttree/，提取与分享工具位于 content/。DocumentApi 只接受当前会话工作区相对路径，检查规范路径与链接边界；DocumentTreeApi 对每次调用检查当前会话根授权与系统持续URI权限。复制、移动不覆盖既有目标，删除不递归删除目录；这不是对通用Shell的OS沙箱保证。
+
+PDF、OCR、文件外发分别经 PdfTextActions/PdfTextApi、ImageTextActions/ImageTextApi、FileExportActions/FileShareApi 接入，互不包含对方的系统业务。PDF 使用 PdfBox-Android 2.0.27.0，每次最多10页、最多10万输出字符，返回页数及截断标记；扫描PDF不自动当作可提取文本。图片使用 bundled ML Kit Chinese Text Recognition 16.0.1，限制输入像素数；结果可能有误，需要核对关键数字。语音入口委托系统识别服务，识别文本作为附件保存；不支持任意音频文件转写，也不保证离线。分享通过 FileProvider 给选定应用单次只读URI；打开分享面板不代表已经外发。
+
+#### 批准与审查
+
+批准控制位于执行层：工具注册表拦截需要批准的操作，具体日历/闹钟工具保留已校验内容的细粒度确认。请求批准显示在当前会话输入区；同一会话确认串行排队，不同会话互不串用，一次性令牌绑定会话与轮次，等待最多5分钟。取消或超时清理请求和提示通知。只读工具显式声明不需要重复批准，未知工具默认需要批准。
+
+帮我批准使用独立的无工具、无历史续接模型请求，默认当前连接，也可在按钮菜单选择其他已有连接。系统提示位于 prompt/ApprovalReviewPrompt.kt；只接受严格的 decision/risk/reason JSON，只有 allow + low 才放行，ask 返回人工，deny 阻止操作。格式错误、网络错误、配置失效转人工；超长参数预览不交给模型自动放行。审查是额外模型请求，可能计费；安全提示词不等于模型具有安全保证。完全允许跳过应用内动作确认，不代替Android权限授权、平台能力限制或必要的日历目标选择。批准模式和审查连接按会话分别保存，沿用Keystore加密设置及并发合并；在会话A选择完全允许不会改变会话B的模式。切换模式从后续操作生效，不替用户解决已经等待的具体目标选择。
+
+#### 持久任务、记忆与通知
+
+TaskCoordinator 负责持久状态和取消竞态，BackgroundTaskApi 只负责系统调度，AgentTaskWorker 从执行层恢复任务。任务创建先落盘再调度，启动时恢复 QUEUED；RUNNING 中断后标记 INTERRUPTED，需要核对副作用，不自动重试。后台任务继续使用所属会话的模型配置与批准策略。任务记录保存有界结果预览，完整文字结果按片段保存在所属工作区 tasks/任务ID/ 下，避免列表一次加载大正文。任务记录及预览加密保存，工作区交付文本不额外加密；完成/失败时在通知权限可用的情况下提示；不保证精确时间、云端完成或手机后台永久存活。侧栏“任务与记忆”展示当前会话任务与用户主动保存的全局记忆，可取消任务或删除记忆；记忆不作为永久授权。
+
+普通通知与实时活动使用独立模型入口，共享 NotificationActions 契约。notifications/IslandProvider 仅在Android API层选择厂商；NativeIslandAdapter 请求Android实时活动，HyperOsIslandAdapter 使用焦点通知元数据，缺少协议版本/开放平台App ID时明确失败，不静默改成普通通知。通知请求成功不证明已经上岛或被用户看到。NotificationCaptureService 仅在用户通过系统设置启用后收集有限记录，Keystore加密保存最多100条，忽略秘密可见通知和明显验证码；不保证覆盖所有敏感内容，也不代表完整聊天历史。不支持自动回复消息。
+
+灵动岛抽象与HyperOS协议参考开发者本机 ATA 项目 D:\code3\agent2\app\src\main\java\com\agentlab\ata\layer05_androidapi；该项目工具目录当时仅含占位文件。复用了 DynamicIslandContent、IslandStyle 和 HyperOsFocusProtocol 的实现，业务工具、批准、普通通知和存储独立接入BEX。未复制ATA页面或假通话样式。HyperOS需开发者自己的开放平台配置及匹配签名；原生/ColorOS实时活动能否提升由系统决定，均未实机验证。
+
+屏幕自动操作和Shizuku本轮仅完成接入边界评估，不注册虚构能力：它们需要独立授权、适配与观察/验证闭环，不能把附件OCR当成已具有全局读屏或点击能力。当前新增的是四步基础链路，不宣称已实现规划中的全部59个工具。
 
 #### 应用搜索与启动
 

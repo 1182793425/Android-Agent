@@ -22,8 +22,10 @@ import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 
 @Composable
-fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean) {
+fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean, onPickFile: () -> Unit, onPickFolder: () -> Unit, onVoiceInput: () -> Unit) {
     val snapshot by runtime.state.collectAsState()
+    var recordsOpen by rememberSaveable { mutableStateOf(false) }
+    var recordsConversation by rememberSaveable { mutableStateOf("") }
     var sourceMessageId by rememberSaveable { mutableStateOf<String?>(null) }
     var sourceChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var retainedSourceMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -41,6 +43,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
     val context = LocalContext.current
     BexBackHandler {
         when {
+            recordsOpen -> { recordsOpen = false; true }
             sourceMessageId != null -> { sourceMessageId = null; true }
             detailsId != null -> { detailsId = null; true }
             settingsOpen -> { settingsOpen = false; true }
@@ -52,11 +55,13 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
         if (snapshot.ready) {
             Box(Modifier.fillMaxSize()) {
                 // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
-                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null && sourceMessageId == null
+                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null && sourceMessageId == null && !recordsOpen
                 BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
                     ChatScreen(snapshot.copy(settings = snapshot.settings.forConversation(snapshot.active),
                         failure = snapshot.conversationFailures[snapshot.activeId] ?: snapshot.failure), runtime.liveState(snapshot.activeId.orEmpty()), runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
-                        runtime::selectModel, runtime::selectThinking, runtime::setWebSearchAndRead,
+                        runtime::selectModel, runtime::selectThinking, onWebSearch = runtime::setWebSearchAndRead,
+                        onPickFile = onPickFile, onPickFolder = onPickFolder, onVoiceInput = onVoiceInput, onRemoveAttachment = runtime::removeAttachment,
+                        onApprovalMode = runtime::setApprovalMode, onReviewer = runtime::setApprovalReviewer,
                         onResolveConfirmation = runtime::resolveActionConfirmation,
                         onSources = { sourceChatId = snapshot.activeId; sourceMessageId = it.id; retainedSourceMessage = it },
                         onDetails = { detailsId = snapshot.activeId }, interactive = chatInteractive, onOpenWebPage = onOpenWebPage, onStop = runtime::stopReply)
@@ -92,6 +97,9 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                         }
                     },
                     footer = {
+                        BexSidebarAction(stringResource(R.string.agent_records), R.drawable.ic_file, {
+                            recordsConversation = snapshot.activeId.orEmpty(); recordsOpen = true; drawerOpen = false
+                        }, Modifier.weight(1f))
                         BexSidebarAction(stringResource(R.string.settings_title), R.drawable.ic_settings,
                             { settingsOpen = true }, Modifier.weight(1f))
                     },
@@ -112,6 +120,9 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
             (sourceMessage ?: retainedSourceMessage)?.let { message ->
                 ReplySourcesPage(message, onBack = { sourceMessageId = null }, onOpenWebPage = onOpenWebPage)
             }
+        }
+        BexPageOverlay(visible = recordsOpen, onBack = { recordsOpen = false }) {
+            com.agentlab.bex.layer02_ui.chat.AgentRecordsPage(runtime, recordsConversation, recordsOpen) { recordsOpen = false }
         }
         if (!startupFinished || !snapshot.ready) BexStartupScreen(snapshot.ready, snapshot.failure,
             onRetry = runtime::reload, onFinished = { startupFinished = true })

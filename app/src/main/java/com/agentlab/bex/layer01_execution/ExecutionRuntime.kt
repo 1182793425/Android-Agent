@@ -35,25 +35,68 @@ class ExecutionRuntime(
     val state = mutable.asStateFlow()
     fun liveState(id: String): kotlinx.coroutines.flow.StateFlow<ChatLiveSnapshot> =
         liveConversations.getOrPut(id) { MutableStateFlow(ChatLiveSnapshot()) }
+    var approvalResolved: suspend (ActionConfirmation) -> Unit = {}
+    private val approvalLocks = mutableMapOf<String, Mutex>()
+    var approvalNotice: suspend (ActionConfirmation) -> Unit = {}
+    private var agentRecords: RecordRepository? = null
+    private var persistentTasks: TaskActions? = null
+    fun bindAgentRecords(records: RecordRepository, tasks: TaskActions) { agentRecords = records; persistentTasks = tasks }
+    fun agentRecordChanges(): kotlinx.coroutines.flow.Flow<String> = agentRecords?.changes ?: kotlinx.coroutines.flow.emptyFlow()
+    suspend fun loadAgentRecords(conversation: String): Pair<Map<String, String>, Map<String, String>> = withContext(Dispatchers.IO) {
+        val records = requireNotNull(agentRecords)
+        records.list("tasks").filterValues { org.json.JSONObject(it).optString("conversation") == conversation } to records.list("memory")
+    }
+    fun deleteSavedTask(conversation: String, id: String) { scope.launch {
+        try {
+            val records = requireNotNull(agentRecords)
+            val task = org.json.JSONObject(requireNotNull(records.get("tasks", id)))
+            require(task.optString("conversation") == conversation && task.optString("status") !in setOf("QUEUED", "RUNNING"))
+            records.delete("tasks", id)
+        } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(conversation,id,"task-record-delete","FAILED",e) }
+    } }
+    fun deleteSavedMemory(id: String) { scope.launch { try { agentRecords?.delete("memory", id) } catch(e: Exception) { ExecutionLog.record(stage="memory-delete", outcome="FAILED", error=e) } } }
+    fun cancelSavedTask(conversation: String, id: String) { scope.launch { try { persistentTasks?.cancel(conversation,id) } catch(e: Exception) { ExecutionLog.record(conversation, id, "task-cancel", "FAILED", e) } } }
     private val confirmationWaiters = mutableMapOf<String, CompletableDeferred<String?>>()
 
     suspend fun requestActionConfirmation(conversationId: String, turnId: String, operation: String,
         fields: Map<String, String>, choices: List<ConfirmationChoice> = emptyList()): String? = withContext(Dispatchers.Main.immediate) {
+        withTimeoutOrNull(300_000) {
+            approvalLocks.getOrPut(conversationId) { Mutex() }.withLock { awaitActionConfirmation(conversationId, turnId, operation, fields, choices) }
+        }
+    }
+    private suspend fun awaitActionConfirmation(conversationId: String, turnId: String, operation: String,
+        fields: Map<String, String>, choices: List<ConfirmationChoice>): String? = withContext(Dispatchers.Main.immediate) {
         currentCoroutineContext().ensureActive()
         check(mutable.value.conversations.any { it.id == conversationId })
         check(conversationId !in mutable.value.confirmations)
+        val policy = mutable.value.let { state -> state.settings.forConversation(state.conversations.firstOrNull { it.id == conversationId }) }
+        if (choices.size <= 1) {
+            if (policy.approvalMode == ApprovalMode.ALLOW) return@withContext choices.firstOrNull()?.id ?: "confirm"
+            if (policy.approvalMode == ApprovalMode.REVIEW && fields["preview_truncated"] != "true") {
+                val scheduledIntent = agentRecords?.get("tasks", turnId)?.let { org.json.JSONObject(it).optString("question") }
+                val intent = scheduledIntent ?: mutable.value.conversations.first { it.id == conversationId }.messages.lastOrNull { it.role == ChatRole.USER }?.text.orEmpty()
+                val reviewedFields = if (choices.size == 1) fields + ("target" to choices.single().label) else fields
+                val decision = agent.reviewAction(operation, reviewedFields, intent, policy)
+                ExecutionLog.record(conversationId, turnId, "approval-review:$operation", decision)
+                if (decision == "allow") return@withContext choices.firstOrNull()?.id ?: "confirm"
+                if (decision == "deny") throw SecurityException("APPROVAL_REVIEW_DENIED: 审查模型拒绝了此次操作")
+            }
+        }
         val request = ActionConfirmation(java.util.UUID.randomUUID().toString(), conversationId, turnId, operation, fields, choices)
         val answer = CompletableDeferred<String?>()
         confirmationWaiters[request.id] = answer
         mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations + (conversationId to request))
         ExecutionLog.record(conversationId, turnId, "confirmation:$operation", "WAITING_USER")
-        try { answer.await().also {
+        try {
+            runCatching { approvalNotice(request) }
+            withTimeoutOrNull(300_000) { answer.await() }.also {
             ExecutionLog.record(conversationId, turnId, "confirmation:$operation", if (it == null) "USER_DECLINED" else "APPROVED")
         } } finally {
             confirmationWaiters.remove(request.id)
             if (mutable.value.confirmations[conversationId]?.id == request.id)
                 mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - conversationId)
             answer.cancel()
+            withContext(NonCancellable) { runCatching { approvalResolved(request) } }
         }
     }
 
@@ -64,7 +107,21 @@ class ExecutionRuntime(
             mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - request.conversationId)
     }
 
-    init { reload() }
+    fun setApprovalMode(mode: ApprovalMode) {
+        val conversation = mutable.value.activeId ?: return
+        updateCapabilitySetting("approval-mode") { it.copy(approvalModes = it.approvalModes + (conversation to mode)) }
+    }
+    fun setApprovalReviewer(id: String) {
+        val conversation = mutable.value.activeId ?: return
+        updateCapabilitySetting("approval-reviewer") { it.copy(approvalReviewers = it.approvalReviewers + (conversation to id)) }
+    }
+    init {
+        agent.authorizeTool = { call, conversation, turn, settings ->
+            requestActionConfirmation(requireNotNull(conversation), requireNotNull(turn), call.name,
+                mapOf("operation" to call.name, "arguments" to com.agentlab.bex.layer04_agent_tools.ToolInvocationPreview.sanitize(call.arguments, settings), "preview_truncated" to (call.arguments.length > 12_000).toString())) != null
+        }
+        reload()
+    }
     fun reload() {
         if (mutable.value.ready) return
         mutable.value = mutable.value.copy(failure = null)
@@ -116,6 +173,14 @@ class ExecutionRuntime(
         mutable.value = mutable.value.copy(conversations = remaining,
             activeId = if (mutable.value.activeId == id) remaining.first().id else mutable.value.activeId)
         titleJobs.remove(id)?.cancel()
+        scope.launch {
+            try {
+                agentRecords?.list("tasks")?.forEach { (taskId, raw) ->
+                    val task = org.json.JSONObject(raw)
+                    if (task.optString("conversation") == id && task.optString("status") in setOf("QUEUED", "RUNNING")) persistentTasks?.cancel(id, taskId)
+                }
+            } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(id, stage="conversation-task-cleanup", outcome="FAILED", error=e) }
+        }
         liveConversations.remove(id)
         mutable.value = mutable.value.copy(conversationFailures = mutable.value.conversationFailures - id)
         saveHistory()
@@ -143,6 +208,10 @@ class ExecutionRuntime(
                     // 表单保存只覆盖本次实际修改，保留排队期间已经提交的独立开关。
                     val merged = normalized.copy(catalogs = latest.catalogs,
                         themeMode = if (normalized.themeMode != baseline.themeMode) normalized.themeMode else latest.themeMode,
+                        approvalModes = if (normalized.approvalModes != baseline.approvalModes) normalized.approvalModes else latest.approvalModes,
+                        approvalReviewers = if (normalized.approvalReviewers != baseline.approvalReviewers) normalized.approvalReviewers else latest.approvalReviewers,
+                        approvalMode = if (normalized.approvalMode != baseline.approvalMode) normalized.approvalMode else latest.approvalMode,
+                        approvalReviewerId = if (normalized.approvalReviewerId != baseline.approvalReviewerId) normalized.approvalReviewerId else latest.approvalReviewerId,
                         searchAppsEnabled = if (normalized.searchAppsEnabled != baseline.searchAppsEnabled) normalized.searchAppsEnabled else latest.searchAppsEnabled,
                         openAppsEnabled = if (normalized.openAppsEnabled != baseline.openAppsEnabled) normalized.openAppsEnabled else latest.openAppsEnabled,
                         alarmEnabled = if (normalized.alarmEnabled != baseline.alarmEnabled) normalized.alarmEnabled else latest.alarmEnabled,
@@ -523,12 +592,22 @@ class ExecutionRuntime(
         if (thinking !in settings.thinkingOptions() || thinking == settings.thinking) return
         saveConversationSelection(settings.conversationSelection().copy(thinking = thinking))
     }
+    fun attachDocument(id: String, path: String) {
+        if (mutable.value.conversations.none { it.id == id }) return
+        mutable.value = mutable.value.copy(attachments = mutable.value.attachments + (id to (mutable.value.attachments[id].orEmpty() + path).takeLast(10)))
+    }
+    fun removeAttachment(id: String, path: String) {
+        mutable.value = mutable.value.copy(attachments = mutable.value.attachments + (id to mutable.value.attachments[id].orEmpty().filterNot { it == path }))
+    }
     fun send(text: String) {
         val current = mutable.value
         val active = current.active ?: return
         if (!current.ready || active.id in current.busyIds || text.isBlank()) return
         if (current.settings.forConversation(active).apiKey.isBlank()) { mutable.value = current.copy(failure = ChatFailure.CONFIGURATION); return }
-        start(active.copy(messages = active.messages + ChatMessage(role = ChatRole.USER, text = text.trim())))
+        val attachments = current.attachments[active.id].orEmpty()
+        val content = text.trim() + if (attachments.isEmpty()) "" else "\n\n[User supplied workspace attachments]\n" + attachments.joinToString("\n")
+        mutable.value = mutable.value.copy(attachments = mutable.value.attachments - active.id)
+        start(active.copy(messages = active.messages + ChatMessage(role = ChatRole.USER, text = content)))
     }
     fun retry() {
         val active = mutable.value.active ?: return

@@ -82,12 +82,13 @@ fun AiSettings.modelsForConnection(connection: ModelProfile): List<RemoteModel> 
 
 /** 默认设置只用于新会话；缺失或已删除的连接不静默换用其他模型。 */
 fun AiSettings.forConversation(chat: Conversation?): AiSettings {
-    val selection = chat?.selection ?: return this
+    val scoped = copy(approvalMode = approvalModes[chat?.id] ?: approvalMode, approvalReviewerId = approvalReviewers[chat?.id] ?: approvalReviewerId)
+    val selection = chat?.selection ?: return scoped
     val connection = profiles.firstOrNull { it.id == selection.connectionId }
-        ?: return copy(selectedProfileId = null, apiKey = "", model = selection.modelId, thinking = selection.thinking)
+        ?: return scoped.copy(selectedProfileId = null, apiKey = "", model = selection.modelId, thinking = selection.thinking)
     val remote = modelsForConnection(connection).firstOrNull { it.id == selection.modelId }
         ?: RemoteModel(selection.modelId)
-    return copy(thinking = selection.thinking).selectProfile(
+    return scoped.copy(thinking = selection.thinking).selectProfile(
         profiles.map { if (it.id == connection.id) it.withModel(remote) else it }, connection.id)
 }
 fun AiSettings.conversationSelection() = ConversationSelection(selectedProfileId, model, thinking)

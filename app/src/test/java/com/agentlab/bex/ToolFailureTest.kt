@@ -11,6 +11,7 @@ import org.junit.Test
 class ToolFailureTest {
     private val call = ToolCall("call", "sample", "{}")
     private open class SampleTool : FunctionCallTool {
+        override val approvalRequired = false
         override val id = "sample"
         override fun discover(settings: AiSettings) = listOf(ToolDefinition("sample", "sample", """{"type":"object"}"""))
         override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(ToolDisplayKind.OTHER)

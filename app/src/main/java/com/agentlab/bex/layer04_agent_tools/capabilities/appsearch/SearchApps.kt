@@ -8,6 +8,7 @@ import org.json.JSONObject
 
 /** 搜索应用的独立模型工具，只读取桌面可见应用名称与包名。 */
 class SearchApps(private val api: AppSearchActions) : FunctionCallTool {
+    override val approvalRequired = false
     override val id = "search_apps"
     private val definition = operationDefinition(id,
         "按应用名或包名搜索当前用户下可见且可启动的已安装应用，返回准确包名。不是应用商店搜索，不包含全部系统包或其他用户/工作资料。重名时让用户选择，不猜测包名；has_more=true 时使用next_offset继续查询。",

@@ -34,6 +34,8 @@ enum class ThinkingEffort { OFF, ON, MINIMAL, LOW, MEDIUM, HIGH, XHIGH, MAX }
 
 data class AiProtocol(val id: ConversationProtocol, val name: String)
 
+enum class ApprovalMode { ASK, REVIEW, ALLOW }
+
 data class AiSettings(
     val provider: String = "deepseek",
     val model: String = "deepseek-flash",
@@ -49,6 +51,10 @@ data class AiSettings(
     val webSearchAndReadEnabled: Boolean = false,
     val webSearch: WebSearchConfig = WebSearchConfig(),
     val commandLineEnabled: Boolean = true,
+    val approvalMode: ApprovalMode = ApprovalMode.ASK,
+    val approvalModes: Map<String, ApprovalMode> = emptyMap(),
+    val approvalReviewers: Map<String, String> = emptyMap(),
+    val approvalReviewerId: String? = null,
     val searchAppsEnabled: Boolean = true,
     val openAppsEnabled: Boolean = true,
     val alarmEnabled: Boolean = true,
@@ -71,6 +77,7 @@ data class ChatSnapshot(
     val savingSettings: Boolean = false,
     /** 单项能力开关的在途保存，不影响其他控件的启用状态和颜色。 */
     val pendingCapabilitySettings: Set<String> = emptySet(),
+    val attachments: Map<String, List<String>> = emptyMap(),
     val confirmations: Map<String, ActionConfirmation> = emptyMap(),
     val protocols: List<AiProtocol> = emptyList(),
     val inspection: ProfileInspection = ProfileInspection(),

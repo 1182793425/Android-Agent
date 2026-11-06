@@ -27,6 +27,10 @@ internal object CapabilitySettingsJson {
             webSearch = WebSearchConfig(web?.optString("providerId", "deepseek") ?: "deepseek",
                 web?.optString("apiKey") ?: legacyKey, web?.optLong("timeoutMs", 60_000) ?: 60_000,
                 sources, web?.optString("selectedId")?.takeIf { id -> sources.any { it.id == id } } ?: sources.firstOrNull()?.id),
+            approvalModes = json.optJSONObject("approvalModes")?.let { modes -> modes.keys().asSequence().mapNotNull { id -> runCatching { id to ApprovalMode.valueOf(modes.getString(id)) }.getOrNull() }.toMap() }.orEmpty(),
+            approvalReviewers = json.optJSONObject("approvalReviewers")?.let { reviewers -> reviewers.keys().asSequence().associateWith { reviewers.optString(it) } }.orEmpty(),
+            approvalMode = runCatching { ApprovalMode.valueOf(json.optString("approvalMode", "ASK")) }.getOrDefault(ApprovalMode.ASK),
+            approvalReviewerId = json.optString("approvalReviewerId").takeIf { it.isNotBlank() },
             searchAppsEnabled = json.optBoolean("searchAppsEnabled", true),
             openAppsEnabled = json.optBoolean("openAppsEnabled", true),
             alarmEnabled = json.optBoolean("alarmEnabled", true),
@@ -61,6 +65,10 @@ internal object CapabilitySettingsJson {
                 put(JSONObject().put("id", source.id).put("name", source.name).put("baseUrl", source.baseUrl)
                     .put("apiKey", source.apiKey).put("timeoutMs", source.timeoutMs).put("tested", source.tested).put("protocolId", source.protocolId))
             } }))
+        .put("approvalModes", JSONObject(settings.approvalModes.mapValues { it.value.name }))
+        .put("approvalReviewers", JSONObject(settings.approvalReviewers))
+        .put("approvalMode", settings.approvalMode.name)
+        .put("approvalReviewerId", settings.approvalReviewerId ?: "")
         .put("searchAppsEnabled", settings.searchAppsEnabled)
         .put("openAppsEnabled", settings.openAppsEnabled)
         .put("alarmEnabled", settings.alarmEnabled)

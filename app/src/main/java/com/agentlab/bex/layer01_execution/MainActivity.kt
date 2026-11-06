@@ -1,6 +1,9 @@
 package com.agentlab.bex.layer01_execution
 
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import com.agentlab.bex.R
 import com.agentlab.bex.layer05_androidapi.ExternalLinkApi
 import com.agentlab.bex.layer05_androidapi.DisplayModeApi
@@ -22,6 +25,66 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 应用入口：开启全面屏显示，并托管 Compose 界面。 */
 class MainActivity : ComponentActivity() {
+    private var directoryConversation: String? = null
+    private val directoryPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val id = directoryConversation; directoryConversation = null
+        if (uri != null && id != null) lifecycleScope.launch {
+            try { val app = application as BexApplication; app.documentTree.grant(id, uri); app.runtime.attachDocument(id, uri.toString()) }
+            catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(e: Exception) { ExecutionLogAttachmentFailure(e) }
+        }
+    }
+    private var voiceConversation: String? = null
+    private val voiceInput = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = voiceConversation; voiceConversation = null
+        val text = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (result.resultCode == RESULT_OK && id != null && !text.isNullOrBlank()) lifecycleScope.launch {
+            try { val app = application as BexApplication; val path = "imports/voice-" + java.util.UUID.randomUUID().toString() + ".txt"
+                app.documents.write(id, path, text.take(60_000)); app.runtime.attachDocument(id, path)
+            } catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(e: Exception) { ExecutionLogAttachmentFailure(e) }
+        }
+    }
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); setIntent(intent); receiveShare(intent) }
+    private fun receiveShare(incoming: android.content.Intent) {
+        if (incoming.action !in setOf(android.content.Intent.ACTION_SEND, android.content.Intent.ACTION_SEND_MULTIPLE)) return
+        lifecycleScope.launch {
+            val app = application as BexApplication
+            app.runtime.state.first { it.ready }
+            val id = app.runtime.state.value.activeId ?: return@launch
+            try {
+                val text = incoming.getStringExtra(android.content.Intent.EXTRA_TEXT)
+                if (!text.isNullOrBlank()) {
+                    val path = "imports/shared-" + java.util.UUID.randomUUID().toString() + ".txt"
+                    app.documents.write(id, path, text.take(100_000)); app.runtime.attachDocument(id, path)
+                }
+                @Suppress("DEPRECATION")
+                val uris = if (incoming.action == android.content.Intent.ACTION_SEND_MULTIPLE)
+                    incoming.getParcelableArrayListExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM).orEmpty()
+                    else listOfNotNull(incoming.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM))
+                uris.take(10).forEach { app.runtime.attachDocument(id, app.documents.import(id, it)) }
+            } catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(e: Exception) { ExecutionLogAttachmentFailure(e) }
+        }
+    }
+    private var notificationPermissionAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private val notificationPermissionLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        notificationPermissionAnswer?.complete(it); notificationPermissionAnswer = null
+    }
+    private var attachmentConversation: String? = null
+    private val attachmentPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        val id = attachmentConversation
+        attachmentConversation = null
+        if (uri != null && id != null) lifecycleScope.launch {
+            try {
+                val app = application as BexApplication
+                val path = app.documents.import(id, uri)
+                app.runtime.attachDocument(id, path)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { ExecutionLogAttachmentFailure(e) }
+        }
+    }
+    private fun ExecutionLogAttachmentFailure(e: Exception) {
+        com.agentlab.bex.layer06_common.model.ExecutionLog.record(stage = "attachment-import", outcome = "FAILED", error = e)
+        android.widget.Toast.makeText(this, com.agentlab.bex.R.string.attachment_failed, android.widget.Toast.LENGTH_LONG).show()
+    }
     private var calendarPermissionAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
     private val calendarPermissionLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -31,6 +94,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        notificationPermissionAnswer?.complete(false)
         calendarPermissionAnswer?.complete(false)
         super.onDestroy()
     }
@@ -40,6 +104,7 @@ class MainActivity : ComponentActivity() {
         setTheme(R.style.Theme_Bex)
         super.onCreate(savedInstanceState)
         GlobalLogging.initialize(applicationContext)
+        (application as BexApplication).fileShare.bind(this)
         (application as BexApplication).calendarApi.bindPermissionRequest(this) {
             if (calendarPermissionAnswer != null) false else {
                 val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -50,6 +115,14 @@ class MainActivity : ComponentActivity() {
                 } finally { if (answer.isCompleted) calendarPermissionAnswer = null; answer.cancel() }
             }
         }
+        (application as BexApplication).notifications.bind(this) {
+            if (notificationPermissionAnswer != null) false else {
+                val answer = kotlinx.coroutines.CompletableDeferred<Boolean>(); notificationPermissionAnswer = answer
+                try { notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS); answer.await() }
+                finally { if (answer.isCompleted) notificationPermissionAnswer = null; answer.cancel() }
+            }
+        }
+        receiveShare(intent)
         enableEdgeToEdge()
         setContent {
             val runtime = (application as BexApplication).runtime
@@ -66,7 +139,11 @@ class MainActivity : ComponentActivity() {
             }) {
                 BexLanguage(preferences.first) {
                     BexAppearance(preferences.second) {
-                        BexTheme { com.agentlab.bex.layer02_ui.BexApp(runtime, onOpenSource = externalLinks::openProjectSource, onOpenWebPage = externalLinks::openWebPage) }
+                        BexTheme { com.agentlab.bex.layer02_ui.BexApp(runtime, onOpenSource = externalLinks::openProjectSource, onOpenWebPage = externalLinks::openWebPage, onPickFile = { attachmentConversation = runtime.state.value.activeId; attachmentPicker.launch(arrayOf("*/*")) }, onPickFolder = { directoryConversation = runtime.state.value.activeId; directoryPicker.launch(null) }, onVoiceInput = {
+                            voiceConversation = runtime.state.value.activeId
+                            try { voiceInput.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
+                            catch(e: Exception) { ExecutionLogAttachmentFailure(e) }
+                        }) }
                     }
                 }
             }

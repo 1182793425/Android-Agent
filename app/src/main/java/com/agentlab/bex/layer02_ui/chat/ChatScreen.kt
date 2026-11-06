@@ -45,6 +45,9 @@ fun ChatScreen(
     onRetry: () -> Unit,
     onModel: (String, String) -> Unit,
     onThinking: (ThinkingEffort) -> Unit,
+    onVoiceInput: () -> Unit,
+    onPickFile: () -> Unit, onPickFolder: () -> Unit, onRemoveAttachment: (String, String) -> Unit,
+    onApprovalMode: (ApprovalMode) -> Unit, onReviewer: (String) -> Unit,
     onWebSearch: (Boolean) -> Unit,
     onStop: () -> Unit,
     onResolveConfirmation: (String, String?) -> Unit,
@@ -152,6 +155,13 @@ fun ChatScreen(
                                 modifier = Modifier.padding(horizontal = BexStyle.xl, vertical = BexStyle.sm),
                             )
                         }
+                        snapshot.attachments[conversationId].orEmpty().forEach { path ->
+                            BexButton({ onRemoveAttachment(conversationId, path) }, enabled = interactive) {
+                                BexIcon(R.drawable.ic_file, null)
+                                BexText(path.substringAfterLast('/'), Modifier.weight(1f), style = BexTheme.caption, maxLines = 1)
+                                BexIcon(R.drawable.ic_minus, stringResource(R.string.attachment_remove))
+                            }
+                        }
                         val confirmation = snapshot.confirmations[conversationId]
                         if (confirmation != null) ActionConfirmationInput(confirmation, interactive, onResolveConfirmation,
                             Modifier.align(Alignment.CenterHorizontally).widthIn(max = BexStyle.contentMax)
@@ -169,6 +179,9 @@ fun ChatScreen(
                             selectionEnabled = !snapshot.savingSettings,
                             onModel = onModel,
                             onThinking = onThinking,
+                            onPickFile = onPickFile, onPickFolder = onPickFolder, onVoiceInput = onVoiceInput,
+                            onApprovalMode = onApprovalMode, onReviewer = onReviewer,
+                            approvalBusy = snapshot.pendingCapabilitySettings.any { it == "approval-mode" || it == "approval-reviewer" },
                             onWebSearch = onWebSearch,
                             webSearchBusy = CapabilitySettingKey.WEB_SEARCH in snapshot.pendingCapabilitySettings,
                             modifier = Modifier

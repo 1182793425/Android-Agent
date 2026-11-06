@@ -22,13 +22,17 @@ internal fun ChatInput(
     inputState: TextFieldState, menuState: BexMenuState, focusRequester: FocusRequester, onSend: (String) -> Unit,
     sendingEnabled: Boolean, settings: AiSettings, selectionEnabled: Boolean,
     onModel: (String, String) -> Unit, onThinking: (ThinkingEffort) -> Unit,
+    onVoiceInput: () -> Unit,
+    onPickFile: () -> Unit, onPickFolder: () -> Unit,
+    onApprovalMode: (ApprovalMode) -> Unit, onReviewer: (String) -> Unit,
+    approvalBusy: Boolean,
     onWebSearch: (Boolean) -> Unit, webSearchBusy: Boolean,
     responding: Boolean, onStop: () -> Unit,
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
 ) {
     val close = remember(menuState) { { menuState.dismiss() } }
-    val menus = chatMenus(settings, selectionEnabled, onModel, onThinking, close, menuState::navigate)
+    val menus = chatMenus(settings, selectionEnabled, onModel, onThinking, onPickFile, onPickFolder, onVoiceInput, onApprovalMode, onReviewer, approvalBusy, close, menuState::navigate)
     val modelMenu = menus.first { it.id == MODELS }
     val backInMenu = {
         if (menuState.current?.id?.startsWith("$MODELS/") == true) menuState.navigate(modelMenu) else close()
@@ -39,6 +43,7 @@ internal fun ChatInput(
     LaunchedEffect(interactive) { if (!interactive) menuState.reset() }
     val thinking = stringResource(thinkingLabel(settings.thinking))
     val actionsExpanded = menuState.isRequested(ACTIONS)
+    val approvalExpanded = menuState.isRequested("approval")
     val thinkingExpanded = menuState.isRequested(THINKING)
     val modelsExpanded = menuState.isRequestedGroup(MODELS)
     val selectedConnection = settings.profiles.firstOrNull { it.id == settings.selectedProfileId }
@@ -49,6 +54,10 @@ internal fun ChatInput(
         modifier = modifier,
         editor = { BexMessageEditor(inputState, focusRequester, stringResource(R.string.chat_input_hint)) },
         leading = {
+            BexToolButton(onClick = { menuState.toggle(menus.first { it.id == "approval" }) },
+                description = stringResource(R.string.approval_title), compact = true, expanded = approvalExpanded, enabled = interactive && !approvalBusy, busy = approvalBusy) {
+                BexText(stringResource(approvalModeLabel(settings.approvalMode)), style = BexTheme.control)
+            }
             BexCircleButton({ menuState.toggle(menus.first { it.id == ACTIONS }) },
                 stringResource(if (actionsExpanded) R.string.collapse_actions else R.string.input_actions), expanded = actionsExpanded, compact = true) {
                 BexAnimatedMenuIcon(BexMenuIconKind.ADD, actionsExpanded)
@@ -116,7 +125,7 @@ private const val THINKING = "thinking"
 @Composable
 private fun chatMenus(
     settings: AiSettings, enabled: Boolean, onModel: (String, String) -> Unit,
-    onThinking: (ThinkingEffort) -> Unit, close: () -> Unit, navigate: (BexComposerMenu) -> Unit,
+    onThinking: (ThinkingEffort) -> Unit, onPickFile: () -> Unit, onPickFolder: () -> Unit, onVoiceInput: () -> Unit, onApprovalMode: (ApprovalMode) -> Unit, onReviewer: (String) -> Unit, approvalBusy: Boolean, close: () -> Unit, navigate: (BexComposerMenu) -> Unit,
 ): List<BexComposerMenu> {
     val connectionTitle = stringResource(R.string.choose_connection)
     val emptyLabel = stringResource(R.string.no_models_cached)
@@ -136,6 +145,7 @@ private fun chatMenus(
     }) {}
     return listOf(
         BexComposerMenu(ACTIONS, stringResource(R.string.input_actions)) {
+            BexMenuItem(stringResource(R.string.voice_input), { close(); onVoiceInput() }, enabled = enabled, leading = { BexIcon(R.drawable.ic_lightbulb, null) })
             BexMenuItem(stringResource(R.string.action_file), {}, enabled = false,
                 subtitle = stringResource(R.string.coming_soon), leading = { BexIcon(R.drawable.ic_file, null, tint = BexTheme.colors.muted) })
             BexMenuItem(stringResource(R.string.action_folder), {}, enabled = false,
@@ -191,4 +201,10 @@ private fun SendButton(state: TextFieldState, enabled: Boolean, onSend: (String)
     }, enabled = enabled && hasText, filled = true, compact = true) {
         BexIcon(R.drawable.ic_arrow_upward, null, tint = BexTheme.colors.onAccent)
     }
+}
+
+internal fun approvalModeLabel(mode: ApprovalMode): Int = when (mode) {
+    ApprovalMode.ASK -> R.string.approval_ask
+    ApprovalMode.REVIEW -> R.string.approval_review
+    ApprovalMode.ALLOW -> R.string.approval_allow
 }

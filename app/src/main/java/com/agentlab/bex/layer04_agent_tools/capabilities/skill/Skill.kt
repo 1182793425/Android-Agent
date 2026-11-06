@@ -7,6 +7,7 @@ import org.json.JSONObject
 
 /** 文本技能提供用户编写的执行步骤，由模型结合其他已启用工具完成任务。 */
 class Skill(private val config: CapabilityConfig) : SkillTool {
+    override val approvalRequired = false
     override val id = "skill_${config.id}"
     override fun executionDescriptor(call: ToolCall) = ToolExecutionDescriptor(ToolDisplayKind.SKILL, config.name)
     override fun timeoutMillis(call: ToolCall): Long = config.timeoutMs
