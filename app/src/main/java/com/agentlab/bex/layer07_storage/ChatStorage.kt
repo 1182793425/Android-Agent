@@ -9,12 +9,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Canonical message payloads are chunked so web evidence cannot overflow a single CursorWindow row. */
-class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversations.db", null, 3) {
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversations.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         // Keep the old empty column to make the v1 migration explicit and transactional.
         db.execSQL("CREATE TABLE conversations (id TEXT PRIMARY KEY, position INTEGER NOT NULL, messages TEXT NOT NULL DEFAULT '[]')")
         createMessageTables(db)
         db.execSQL("ALTER TABLE conversations ADD COLUMN selection TEXT")
+        db.execSQL("ALTER TABLE conversations ADD COLUMN title TEXT NOT NULL DEFAULT ''")
     }
     private fun createMessageTables(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE chat_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, position INTEGER NOT NULL)")
@@ -48,10 +49,11 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
             db.execSQL("UPDATE conversations SET messages = '[]'")
         }
         if (oldVersion < 3) db.execSQL("ALTER TABLE conversations ADD COLUMN selection TEXT")
+        if (oldVersion < 4) db.execSQL("ALTER TABLE conversations ADD COLUMN title TEXT NOT NULL DEFAULT ''")
     }
     fun load(): List<Conversation> {
         val db = readableDatabase
-        return db.rawQuery("SELECT id, selection FROM conversations ORDER BY position", null).use { chats ->
+        return db.rawQuery("SELECT id, selection, title FROM conversations ORDER BY position", null).use { chats ->
             buildList {
                 while (chats.moveToNext()) {
                     val id = chats.getString(0)
@@ -72,7 +74,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
                         ConversationSelection(json.optString("connectionId").takeIf { it.isNotBlank() },
                             json.optString("modelId"), runCatching { ThinkingEffort.valueOf(json.optString("thinking")) }.getOrDefault(ThinkingEffort.OFF))
                     }
-                    add(Conversation(id, messages, selection))
+                    add(Conversation(id, messages, selection, chats.getString(2).orEmpty()))
                 }
             }
         }
@@ -86,6 +88,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         requestedModel = item.optString("requestedModel").takeIf { it.isNotEmpty() },
         toolExecutions = ToolExecutionJson.read(item.optJSONArray("toolExecutions")),
         trace = ConversationTraceJson.read(item.optJSONArray("trace")),
+        systemPrompt = item.optJSONArray("systemPrompt")?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty(),
         durationMs = if (item.has("durationMs") && !item.isNull("durationMs")) item.optLong("durationMs").coerceAtLeast(0) else null,
     )
     private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
@@ -93,7 +96,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         .put("webEvidence", ChatEvidenceJson.writeWeb(message.webEvidence)).put("toolExchanges", ChatEvidenceJson.writeTrace(message.toolExchanges))
         .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")
         .put("toolExecutions", ToolExecutionJson.write(message.toolExecutions))
-        .put("trace", ConversationTraceJson.write(message.trace)).put("durationMs", message.durationMs)
+        .put("systemPrompt", JSONArray(message.systemPrompt)).put("trace", ConversationTraceJson.write(message.trace)).put("durationMs", message.durationMs)
 
     private fun writeMessage(db: SQLiteDatabase, conversationId: String, position: Int, item: JSONObject) {
         val id = item.getString("id")
@@ -128,7 +131,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
             db.delete("conversations", null, null)
             conversations.forEachIndexed { position, chat ->
                 db.insertOrThrow("conversations", null, ContentValues().apply {
-                    put("id", chat.id); put("position", position); put("messages", "[]")
+                    put("id", chat.id); put("position", position); put("messages", "[]"); put("title", chat.title)
                     chat.selection?.let { put("selection", JSONObject().put("connectionId", it.connectionId ?: "")
                         .put("modelId", it.modelId).put("thinking", it.thinking.name).toString()) }
                 })

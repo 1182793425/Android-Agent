@@ -296,4 +296,11 @@
     <string name="reasoning_parameters_on">Thinking on parameters (JSON)</string>
     <string name="reasoning_parameters_off">Thinking off parameters (JSON)</string>
     <string name="reasoning_parameters_help">Optional. Overrides preset reasoning encoding. An empty object sends no parameters. Model, messages, tools and streaming fields are reserved.</string>
+    <string name="conversation_details">Conversation details</string>
+    <string name="details_conversation">Conversation</string>
+    <string name="details_logs">Logs</string>
+    <string name="details_reply">Reply</string>
+    <string name="details_context">Context</string>
+    <string name="details_empty_logs">No logs (latest 1000 global events retained)</string>
+    <string name="details_context_help">Saved messages, system prompts, thinking and tool exchanges. Older records may lack system prompts. Credentials are redacted; private protocol continuations are not stored.</string>
 </resources>

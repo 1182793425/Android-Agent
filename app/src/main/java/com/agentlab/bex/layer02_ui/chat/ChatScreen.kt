@@ -47,6 +47,7 @@ fun ChatScreen(
     onThinking: (ThinkingEffort) -> Unit,
     onWebSearch: (Boolean) -> Unit,
     onStop: () -> Unit,
+    onDetails: () -> Unit,
     interactive: Boolean = true,
     onOpenWebPage: (String) -> Boolean,
 ) {
@@ -91,6 +92,7 @@ fun ChatScreen(
                     ),
             ) {
                 BexHeader(
+                    center = { ConversationHeading(snapshot.active?.title.orEmpty(), interactive, onDetails) },
                     leading = {
                         BexButton(onClick = {
                             focusManager.clearFocus()
@@ -124,6 +126,7 @@ fun ChatScreen(
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
                             ChatTimeline(
+                                onRetry = onRetry,
                                 onOpenWebPage = onOpenWebPage,
                                 interactive = interactive,
                                 messages = messages,
@@ -145,9 +148,6 @@ fun ChatScreen(
                                 color = BexTheme.colors.error,
                                 modifier = Modifier.padding(horizontal = BexStyle.xl, vertical = BexStyle.sm),
                             )
-                        }
-                        if (waitingForReply && snapshot.busyId == null) {
-                            BexButton(onClick = onRetry) { BexText(stringResource(R.string.chat_retry)) }
                         }
                         ChatInput(
                             inputState = inputState,

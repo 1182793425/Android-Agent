@@ -18,7 +18,6 @@ import org.json.JSONObject
 import org.json.JSONException
 import java.io.IOException
 import java.io.File
-import com.agentlab.bex.layer04_agent_tools.capabilities.commandline.src.WorkspaceCommandPolicy
 
 /** 安卓命令行能力入口；所有命令以应用自身权限执行，结果统一返回 JSON 字符串。 */
 class CommandLine(private val executor: CommandLineApi, private val workspaceRoot: File) : FunctionCallTool {
@@ -37,11 +36,11 @@ class CommandLine(private val executor: CommandLineApi, private val workspaceRoo
         !settings.capabilityEnabled(CapabilityType.FUNCTION_CALL)) emptyList() else listOf(
         ToolDefinition(
             "android_shell",
-            "在 Android 本机以应用 UID 执行非交互 Shell 命令。仅允许 pwd、ls、cat、echo、printf、mkdir、touch、rm、cp、mv、wc，以及 &&、>、>>。不支持脚本、管道、变量展开或任意可执行程序。" +
+            "在 Android 本机以应用 UID 执行非交互 Shell 命令。支持系统可用的命令、脚本、管道、变量展开与重定向。" +
                 "权限与当前应用相同，不具备 adb shell 或 root 权限。每次调用是独立会话，" +
-                "默认目录和 HOME 为当前对话独立 workspace，仅允许访问此空间。" +
+                "默认目录和 HOME 为当前对话独立 workspace。用户未指定其他位置时，文件修改应在自己的 workspace 内完成。" +
                 "返回退出码、标准输出、标准错误和超时状态；输出分别最多 64 KiB。" +
-                "命令仅可修改当前 workspace 中的文件；超时仅保证终止当前 Shell，不保证终止后台子进程。",
+                "不要修改应用设置、技能仓库或其他会话目录。此工作目录约定不是操作系统沙箱；超时仅保证终止当前 Shell，不保证终止后台子进程。",
             """{"type":"object","properties":{"command":{"type":"string","minLength":1,"maxLength":8192},"working_directory":{"type":"string","minLength":1,"maxLength":4096},"timeout_ms":{"type":"integer","minimum":100,"maximum":120000,"default":30000}},"required":["command"],"additionalProperties":false}""",
         ),
     )
@@ -76,11 +75,10 @@ class CommandLine(private val executor: CommandLineApi, private val workspaceRoo
             val workspace = File(root, conversationId)
             if (workspace.canonicalFile != workspace) return error("WORKSPACE_ACCESS_DENIED")
             if (!workspace.isDirectory && !workspace.mkdirs()) return error("WORKSPACE_CREATE_FAILED")
-            val working = directory?.let { WorkspaceCommandPolicy.resolve(it, workspace, workspace) } ?: workspace
+            val working = directory?.let { File(it).canonicalFile } ?: workspace
             require(working.isDirectory)
-            val safeCommand = WorkspaceCommandPolicy.compile(command, workspace, working)
             context.reportProgress(ToolProgress(ToolProgressStep.EXECUTING))
-            val result = executor.execute(safeCommand, working.path, timeoutValue.toLong(), home = workspace, onOutputBytes = {
+            val result = executor.execute(command, working.path, timeoutValue.toLong(), home = workspace, onOutputBytes = {
                 context.reportProgress(ToolProgress(ToolProgressStep.EXECUTING, it, unit = ToolProgressUnit.BYTES))
             }) { resource ->
                 context.registerResource { resource.close() }
@@ -104,6 +102,7 @@ class CommandLine(private val executor: CommandLineApi, private val workspaceRoo
         } catch (e: SecurityException) {
             error(e.message?.takeIf { it.startsWith("WORKSPACE_") } ?: "PERMISSION_DENIED")
         } catch (e: IOException) {
+            com.agentlab.bex.layer06_common.model.ExecutionLog.record(context.conversationId, context.turnId, "shell:${call.id}", "FAILED:COMMAND_IO_ERROR", e)
             error("COMMAND_IO_ERROR")
         }
     }

@@ -26,6 +26,7 @@ class ExecutionRuntime(
     private val settingsLock = Mutex()
     private var inspectionJob: Job? = null
     private var capabilityInspectionJob: Job? = null
+    private val titleJobs = mutableMapOf<String, Job>()
     private val replyJobs = mutableMapOf<String, Job>()
     private val liveConversations = mutableMapOf<String, MutableStateFlow<ChatLiveSnapshot>>()
     val presets get() = agent.presets
@@ -85,13 +86,17 @@ class ExecutionRuntime(
         val remaining = mutable.value.conversations.filterNot { it.id == id }.ifEmpty { listOf(Conversation(selection = mutable.value.settings.conversationSelection())) }
         mutable.value = mutable.value.copy(conversations = remaining,
             activeId = if (mutable.value.activeId == id) remaining.first().id else mutable.value.activeId)
+        titleJobs.remove(id)?.cancel()
         liveConversations.remove(id)
         mutable.value = mutable.value.copy(conversationFailures = mutable.value.conversationFailures - id)
         saveHistory()
     }
     private fun saveHistory() {
         val snapshot = mutable.value.conversations
-        scope.launch { try { persist(snapshot) } catch (e: Exception) { mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE) } }
+        scope.launch { try { persist(snapshot) } catch (e: Exception) {
+            ExecutionLog.record(stage = "history-storage", outcome = "FAILED", error = e)
+            mutable.value = mutable.value.copy(failure = ChatFailure.STORAGE)
+        } }
     }
     fun saveSettings(settings: AiSettings, onSaved: () -> Unit) {
         if (!mutable.value.ready || mutable.value.savingSettings) return
@@ -482,15 +487,37 @@ class ExecutionRuntime(
         val active = mutable.value.active ?: return
         if (active.id !in mutable.value.busyIds && active.messages.lastOrNull()?.role == ChatRole.USER) start(active)
     }
+    private fun requestTitle(chat: Conversation, settings: AiSettings) {
+        if (chat.title.isNotBlank() || titleJobs.containsKey(chat.id)) return
+        val question = chat.messages.firstOrNull { it.role == ChatRole.USER }?.text ?: return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                ExecutionLog.record(chat.id, stage = "title", outcome = "STARTED")
+                val title = withTimeout(30_000) { agent.title(question, settings) }
+                if (title.isNotBlank() && mutable.value.conversations.any { it.id == chat.id }) {
+                    mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) it.copy(title = title) else it })
+                    saveHistory()
+                }
+                ExecutionLog.record(chat.id, stage = "title", outcome = "COMPLETED")
+            } catch (e: CancellationException) {
+                ExecutionLog.record(chat.id, stage = "title", outcome = "CANCELLED", error = e); throw e
+            } catch (e: Exception) { ExecutionLog.record(chat.id, stage = "title", outcome = "FAILED", error = e) }
+            finally { titleJobs.remove(chat.id) }
+        }
+        titleJobs[chat.id] = job
+        job.start()
+    }
     private fun start(chat: Conversation) {
         val startedAt = System.nanoTime()
         val settings = mutable.value.settings.forConversation(chat)
         val messageId = java.util.UUID.randomUUID().toString()
+        ExecutionLog.record(chat.id, messageId, "turn", "STARTED")
         val mutableLive = liveConversations.getOrPut(chat.id) { MutableStateFlow(ChatLiveSnapshot()) }
         mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId))
         mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) chat else it },
             busyIds = mutable.value.busyIds + chat.id, failure = null, failedId = null,
             conversationFailures = mutable.value.conversationFailures - chat.id)
+        requestTitle(chat, settings)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             // IO 线程只投递快照；主线程合并更新，限制重组频率且不积压 token 事件。
             val progress = Channel<AgentProgress>(Channel.CONFLATED)
@@ -513,13 +540,17 @@ class ExecutionRuntime(
                     // 先发布正式消息，再移除同 ID 临时消息，避免列表短暂缺行而收缩。
                     mutable.value = mutable.value.copy(conversations = updated)
                     mutableLive.value = ChatLiveSnapshot()
+                    ExecutionLog.record(chat.id, messageId, "persistence", "STARTED")
                     try { persist(updated) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
                 }
+                ExecutionLog.record(chat.id, messageId, "turn", "COMPLETED")
             } catch (e: CancellationException) {
+                ExecutionLog.record(chat.id, messageId, "turn", "CANCELLED", e)
                 mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
                     ConversationPhase.CANCELLED, latest.get()?.tools.orEmpty()))
                 throw e
             } catch (e: Exception) {
+                ExecutionLog.record(chat.id, messageId, "turn", "FAILED", e)
                 mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
                     ConversationPhase.FAILED, latest.get()?.tools.orEmpty()))
                 mutable.value = mutable.value.copy(conversationFailures = mutable.value.conversationFailures +

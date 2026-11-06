@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
         // 系统已使用启动主题绘制 Logo，正文切回统一主题，不再继承启动图背景。
         setTheme(R.style.Theme_Bex)
         super.onCreate(savedInstanceState)
+        GlobalLogging.initialize(applicationContext)
         enableEdgeToEdge()
         setContent {
             val runtime = (application as BexApplication).runtime

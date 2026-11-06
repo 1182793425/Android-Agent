@@ -27,10 +27,8 @@ import com.agentlab.bex.layer06_common.markdown.MarkdownBlockKind
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
-private enum class TimelineRowKind { USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT }
+private enum class TimelineRowKind { USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT, ACTIONS }
 private data class TimelineRow(val key: String, val kind: TimelineRowKind, val message: ChatMessage? = null,
     val block: MarkdownRenderBlock? = null, val messageId: String = message?.id.orEmpty(),
     val node: ConversationTraceNode? = null, val status: ToolExecutionStatus? = null,
@@ -40,8 +38,6 @@ private class TimelineRowGroups {
     private val groups = mutableListOf<List<TimelineRow>>()
     fun add(row: TimelineRow) { groups.add(listOf(row)) }
     fun addAll(rows: List<TimelineRow>) { if (rows.isNotEmpty()) groups.add(rows) }
-    fun mark(): Int = groups.size
-    fun since(mark: Int): List<TimelineRow> = groups.drop(mark).flatten()
     fun indexed(): List<TimelineRow> = TimelineRowIndex(groups.toList())
 }
 private class TimelineRowIndex(private val groups: List<List<TimelineRow>>) : AbstractList<TimelineRow>() {
@@ -70,7 +66,7 @@ private fun rememberMarkdownRows(id: String, text: String, streaming: Boolean, m
         TimelineRow(id + ":" + block.block.offset + ":" + block.part, TimelineRowKind.BODY,
             block = block, messageId = messageId)
     }.orEmpty() }
-    return ParsedTimelineRows(text.isEmpty() || document != null, rows)
+    return ParsedTimelineRows(text.isEmpty() || document?.source == text, rows)
 }
 
 private data class TailLayout(val following: Boolean, val responding: Boolean, val moving: Boolean, val lastIndex: Int, val overflow: Int?)
@@ -79,7 +75,7 @@ private data class TailLayout(val following: Boolean, val responding: Boolean, v
 @Composable
 internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, busy: Boolean,
     liveState: StateFlow<ChatLiveSnapshot>, listState: LazyListState, modifier: Modifier,
-    onOpenWebPage: (String) -> Boolean, interactive: Boolean, initialScrollToEnd: Boolean) {
+    onOpenWebPage: (String) -> Boolean, interactive: Boolean, initialScrollToEnd: Boolean, onRetry: () -> Unit) {
     val collectedLive by produceState(liveState.value.takeIf {
         it.executionStatus?.conversationId == conversationId
     } ?: ChatLiveSnapshot(), liveState, conversationId, interactive) {
@@ -107,17 +103,10 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
     val expanded = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
     val detailReady = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
     val tableScrolls = remember(conversationId) { mutableMapOf<String, ScrollState>() }
-    var animateProcessReflow by remember(conversationId) { mutableStateOf(false) }
-    val animationScope = rememberCoroutineScope()
-    val collapsedHistory = remember(conversationId) { mutableMapOf<String, List<TimelineRow>>() }
     var historyReady = true
     val rowGroups = TimelineRowGroups()
     with(rowGroups) {
         timeline.forEach { message -> key(message.id) {
-            val collapsed = message.id != pending?.id && expanded[message.id + ":process"] != true
-            val cached = if (collapsed) collapsedHistory[message.id] else null
-            if (cached != null) { addAll(cached) } else {
-                val mark = mark()
                 if (message.role == ChatRole.USER) add(TimelineRow(message.id, TimelineRowKind.USER, message))
                 else {
                     val liveMessage = busy && pending?.id == message.id
@@ -129,7 +118,7 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                     if (!liveMessage && hasProcess) add(TimelineRow(summaryKey, TimelineRowKind.SUMMARY, message))
                     if (liveMessage && message.trace.firstOrNull()?.kind != TraceKind.THINKING)
                         add(TimelineRow(summaryKey, TimelineRowKind.STATUS, messageId = message.id, phase = phase, running = true))
-                    val showProcess = liveMessage || expanded[summaryKey] == true
+                    val showProcess = liveMessage
                     // 收起时只为最终正文建立组合节点，不进入隐藏过程的解析和状态分支。
                     val displayedTrace = remember(message.trace, showProcess) {
                         if (showProcess) message.trace else message.trace.filter { it.finalAnswer }
@@ -159,7 +148,7 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                         add(TimelineRow(message.id + ":waiting:" + message.trace.last().id, TimelineRowKind.STATUS,
                             messageId = message.id, phase = phase, running = true))
                     // 旧记录沿用已有思考和终态，不推断精确工具插入位置。
-                    if (message.trace.isEmpty()) {
+                    if (message.trace.isEmpty() || !liveMessage && message.trace.none { it.finalAnswer && it.kind == TraceKind.TEXT }) {
                         // 旧消息中的 reasoningText 仅保留在存储兼容层，不向界面展示。
                         if (showProcess) statuses.forEach { status ->
                             val id = message.id + ":legacy-tool:" + status.callId
@@ -173,8 +162,8 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                     } else if (!liveMessage && showProcess && message.trace.none { !it.finalAnswer })
                         add(TimelineRow(message.id + ":no-thinking", TimelineRowKind.HINT, messageId = message.id))
                 }
-                if (collapsed && historyReady) collapsedHistory[message.id] = since(mark)
-            }
+                if (message.role == ChatRole.ASSISTANT && message.id != pending?.id)
+                    add(TimelineRow(message.id + ":actions", TimelineRowKind.ACTIONS, message))
         } }
     }
     val rows = rowGroups.indexed()
@@ -229,6 +218,12 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
             }
         }
     }
+    LaunchedEffect(messages.lastOrNull()?.id, historyReady, busy) {
+        if (!busy && historyReady && messages.lastOrNull()?.role == ChatRole.ASSISTANT) {
+            withFrameNanos { }; withFrameNanos { }
+            if (followTail && interactive && rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex)
+        }
+    }
     var historyInitialized by remember(conversationId) { mutableStateOf(false) }
     SideEffect { if (historyReady) historyInitialized = true }
     // 初次进入等待历史行索引；后续短回答解析不能卸载正在显示的列表。
@@ -245,13 +240,6 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
         }) { row ->
             val message = row.message
             val toggle = {
-                if (row.kind == TimelineRowKind.SUMMARY) {
-                    animateProcessReflow = true
-                    animationScope.launch {
-                        delay(rowMotion.enterMillis.toLong())
-                        animateProcessReflow = false
-                    }
-                }
                 if (expanded[row.expansionKey] == true) {
                     expanded.remove(row.expansionKey)
                     detailReady.remove(row.expansionKey)
@@ -265,12 +253,15 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
             // 正文和历史行不做位移/淡入动画，避免流式增长与跟随滚动反复争夺布局。
             Box(Modifier.fillMaxWidth().animateItem(
                 fadeInSpec = if (animateDetails) rowMotion.spec(true) else null,
-                placementSpec = if (animateProcessReflow) rowMotion.spec(expanded[row.expansionKey] == true) else null,
+                placementSpec = null,
                 fadeOutSpec = if (animateDetails) rowMotion.spec(false) else null)) {
                 when (row.kind) {
                     TimelineRowKind.USER -> if (message != null) {
-                        Row(Modifier.fillMaxWidth().padding(start = BexStyle.indent), horizontalArrangement = Arrangement.End) {
-                            BexPanel(shape = BexShapes.panel, color = BexTheme.colors.selected) {
+                        Row(Modifier.fillMaxWidth().padding(start = BexStyle.indent), horizontalArrangement = Arrangement.End, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            if (!busy && message.id == messages.lastOrNull()?.id) BexButton(onRetry, enabled = interactive) {
+                                BexIcon(R.drawable.ic_retry, stringResource(R.string.chat_retry), tint = BexTheme.colors.error)
+                            }
+                            BexPanel(modifier = Modifier.weight(1f, fill = false), shape = BexShapes.panel, color = BexTheme.colors.selected) {
                                 SelectionContainer {
                                     BexText(message.text, Modifier.widthIn(max = BexStyle.messageMax)
                                         .padding(horizontal = BexStyle.lg, vertical = BexStyle.md))
@@ -303,7 +294,9 @@ internal fun ChatTimeline(messages: List<ChatMessage>, conversationId: String, b
                             }
                         }
                     }
-                    TimelineRowKind.SUMMARY, TimelineRowKind.STATUS, TimelineRowKind.THINKING ->
+                    TimelineRowKind.SUMMARY -> if (message != null) CompletedProcess(message, expanded[row.expansionKey] == true, interactive, toggle)
+                    TimelineRowKind.ACTIONS -> if (message != null) ReplyActions(message, interactive)
+                    TimelineRowKind.STATUS, TimelineRowKind.THINKING ->
                         TimelineProcessEntry(row, expanded[row.expansionKey] == true, interactive, toggle)
                     TimelineRowKind.DETAIL -> androidx.compose.animation.AnimatedVisibility(
                         visible = expanded[row.expansionKey] == true,

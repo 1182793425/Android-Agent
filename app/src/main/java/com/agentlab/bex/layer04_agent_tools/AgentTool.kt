@@ -15,6 +15,7 @@ data class ToolDefinition(val name: String, val description: String, val paramet
 class ToolContext(
     val settings: AiSettings,
     val conversationId: String? = null,
+    val turnId: String? = null,
     onWebEvidence: (WebEvidence) -> Unit = {},
     private val onProgress: (ToolProgress) -> Unit = {},
 ) {

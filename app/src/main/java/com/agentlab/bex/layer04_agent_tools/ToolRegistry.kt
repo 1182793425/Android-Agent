@@ -7,6 +7,7 @@ import org.json.JSONObject
 /** 每轮独立注册与发现能力，统一分发调用；Loop 无需识别具体能力类型。 */
 class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettings,
     private val conversationId: String? = null,
+    private val turnId: String? = null,
     private val onStatus: (ToolExecutionStatus) -> Unit = {}) {
     private val operations = linkedMapOf<String, AgentTool>()
     val definitions: List<ToolDefinition>
@@ -51,7 +52,7 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             }
         }
         val evidence = mutableListOf<WebEvidence>()
-        val context = ToolContext(settings, conversationId = conversationId, onWebEvidence = { evidence.add(it) },
+        val context = ToolContext(settings, conversationId = conversationId, turnId = turnId, onWebEvidence = { evidence.add(it) },
             onProgress = { reporter.update(progress = it) })
         val heartbeat = launch { while (isActive) { delay(1_000); reporter.heartbeat() } }
         var cacheable = false
@@ -87,6 +88,7 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             cancelled = true
             throw e
         } catch (e: Exception) {
+            ExecutionLog.record(conversationId, turnId, "tool:${call.id}:${call.name}", "FAILED", e)
             error("TOOL_EXECUTION_FAILED")
         } finally {
             reporter.update(ToolExecutionPhase.RELEASING, ToolProgress(ToolProgressStep.FINISHING))
@@ -99,7 +101,8 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
                         true
                     }
                     if (released != true) cleanupError = "TOOL_RELEASE_TIMEOUT"
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    ExecutionLog.record(conversationId, turnId, "release:${call.id}", "FAILED", e)
                     cleanupError = "TOOL_RELEASE_FAILED"
                 }
             }

@@ -39,8 +39,13 @@ internal class WebSearchFunctions(private val searchProvider: WebSearchProvider,
                 else -> error(call, "UNKNOWN_TOOL")
             }
         } catch (e: CancellationException) { throw e
-        } catch (e: AiException) { error(call, e.failure.name)
-        } catch (e: org.json.JSONException) { error(call, "INVALID_JSON") }
+        } catch (e: AiException) {
+            ExecutionLog.record(context.conversationId, context.turnId, "web:${call.id}", "FAILED:${e.failure}", e)
+            error(call, e.failure.name)
+        } catch (e: org.json.JSONException) {
+            ExecutionLog.record(context.conversationId, context.turnId, "web:${call.id}", "FAILED:INVALID_JSON", e)
+            error(call, "INVALID_JSON")
+        }
     }
     fun error(call: AiToolCall, code: String): WebEvidence = WebEvidence(call.name, call.arguments.take(12_000),
         JSONObject().put("error", code).put("verified", false).toString(), failed = true)

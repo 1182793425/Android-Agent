@@ -84,11 +84,13 @@ fun BexIcon(resource: Int, description: String?, modifier: Modifier = Modifier, 
 fun BexHeader(
     title: String? = null, onTitleClick: (() -> Unit)? = null,
     leading: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {},
+    center: (@Composable () -> Unit)? = null,
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min = BexStyle.header).padding(horizontal = BexStyle.sm), verticalAlignment = Alignment.CenterVertically) {
         leading()
         Box(Modifier.weight(1f)) {
-            if (title != null) {
+            if (center != null) center()
+            else if (title != null) {
                 if (onTitleClick == null) BexText(title, Modifier.padding(horizontal = BexStyle.sm), BexTheme.heading)
                 else BexButton(onTitleClick) { BexText(title, style = BexTheme.heading) }
             }

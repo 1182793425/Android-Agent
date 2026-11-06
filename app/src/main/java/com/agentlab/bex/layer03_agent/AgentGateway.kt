@@ -19,6 +19,15 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
     suspend fun inspect(profile: ModelProfile, action: InspectionAction, token: String): ProfileInspection =
         connections[profile.protocol]?.inspect(profile, action, token)
             ?: throw AiException(ChatFailure.CONFIGURATION)
+    /** 标题是独立的无工具短请求，不进入聊天历史，也不触发 Agent Loop。 */
+    suspend fun title(question: String, settings: AiSettings): String {
+        val profile = settings.profiles.firstOrNull { it.id == settings.selectedProfileId } ?: throw AiException(ChatFailure.CONFIGURATION)
+        val connection = connections[profile.protocol] ?: throw AiException(ChatFailure.CONFIGURATION)
+        val result = connection.complete(AiRequest(
+            com.agentlab.bex.layer03_agent.prompt.ConversationTitlePrompt.messages(question),
+            settings.copy(thinking = ThinkingEffort.OFF), onProgress = {}))
+        return result.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"', '“', '”').take(80)
+    }
     suspend fun reply(messages: List<ChatMessage>, settings: AiSettings,
         messageId: String = java.util.UUID.randomUUID().toString(),
         conversationId: String? = null,
@@ -48,8 +57,10 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning,
                 trace = committedTrace.toList() + currentTrace(includePending = true)), phase, statuses.values.toList()))
         }
-        val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings, conversationId) { status ->
+        val tools = ToolRegistry(capabilities + configuredCapabilities(settings), settings, conversationId, messageId) { status ->
             synchronized(progressLock) {
+                if (statuses[status.callId]?.phase != status.phase) ExecutionLog.record(conversationId, messageId,
+                    "tool:" + status.callId + ":" + status.operation, status.phase.name + (status.errorCode?.let { ":$it" } ?: ""))
                 statuses[status.callId] = status
                 phase = ConversationPhase.USING_TOOL
                 publish()
@@ -65,20 +76,24 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         for (round in 0..6) {
             val finish = round == 6 || calls >= 12
             synchronized(progressLock) { currentRound = round; current = AiProgress(""); phase = ConversationPhase.WAITING_MODEL; publish() }
-            val result = connection.complete(AiRequest(prefix + messages, settings,
+            ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "STARTED")
+            val result = try { connection.complete(AiRequest(prefix + messages, settings,
                 tools = tools.definitions, exchanges = exchanges.toList(), finishWithoutTools = finish,
                 onProgress = { progress -> synchronized(progressLock) {
                     current = progress
                     phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.connected && progress.text.isEmpty()))
                         ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
                     publish()
-                } }))
+                } })) } catch (e: Exception) {
+                    ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", if (e is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED", e); throw e
+                }
+            ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "COMPLETED")
             synchronized(progressLock) {
                 // 非流式或未公开推理的响应仍记录实际提供的内容；不伪造内部思考。
                 if (current.text != result.text || current.reasoning != result.reasoning.orEmpty())
                     current = AiProgress(result.text, result.reasoning.orEmpty())
             }
-            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text,
+            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text, systemPrompt = prefix.map { it.text },
                 provider = result.provider, model = result.model, webEvidence = evidence.toList(),
                 toolExchanges = exchanges.map { it.copy(continuation = null) }, reasoningText = result.reasoning,
                 toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model,

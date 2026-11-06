@@ -296,4 +296,11 @@
     <string name="reasoning_parameters_on">思考开启参数（JSON）</string>
     <string name="reasoning_parameters_off">思考关闭参数（JSON）</string>
     <string name="reasoning_parameters_help">可选。填写后覆盖预设思考格式；空对象表示不发送参数。不得覆盖模型、消息、工具或流式字段。</string>
+    <string name="conversation_details">对话历史详情</string>
+    <string name="details_conversation">对话</string>
+    <string name="details_logs">日志</string>
+    <string name="details_reply">回复</string>
+    <string name="details_context">上下文</string>
+    <string name="details_empty_logs">暂无日志（仅保留最近1000条全局事件）</string>
+    <string name="details_context_help">以下为已保存的消息、系统提示、思考与工具交换；旧记录可能缺少系统提示。密钥已遮蔽，协议私有续接不保存。</string>
 </resources>

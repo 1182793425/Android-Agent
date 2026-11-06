@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
 import com.agentlab.bex.R
 import com.agentlab.bex.layer01_execution.ExecutionRuntime
+import com.agentlab.bex.layer02_ui.chat.ConversationDetails
 import com.agentlab.bex.layer02_ui.chat.ChatScreen
 import com.agentlab.bex.layer02_ui.settings.SettingsScreen
 import com.agentlab.bex.layer02_ui.startup.BexStartupScreen
@@ -22,6 +23,9 @@ import com.agentlab.bex.layer06_common.model.*
 @Composable
 fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean) {
     val snapshot by runtime.state.collectAsState()
+    var detailsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var retainedDetailsId by remember { mutableStateOf<String?>(null) }
+    SideEffect { if (detailsId != null) retainedDetailsId = detailsId }
     var drawerOpen by remember { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var settingsSettled by remember { mutableStateOf(false) }
@@ -31,6 +35,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
     val context = LocalContext.current
     BexBackHandler {
         when {
+            detailsId != null -> { detailsId = null; true }
             settingsOpen -> { settingsOpen = false; true }
             drawerOpen -> { drawerOpen = false; true }
             else -> false
@@ -40,12 +45,12 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
         if (snapshot.ready) {
             Box(Modifier.fillMaxSize()) {
                 // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
-                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen
+                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null
                 BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
                     ChatScreen(snapshot.copy(settings = snapshot.settings.forConversation(snapshot.active),
                         failure = snapshot.conversationFailures[snapshot.activeId] ?: snapshot.failure), runtime.liveState(snapshot.activeId.orEmpty()), runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
                         runtime::selectModel, runtime::selectThinking, runtime::setWebSearchAndRead,
-                        interactive = chatInteractive, onOpenWebPage = onOpenWebPage, onStop = runtime::stopReply)
+                        onDetails = { detailsId = snapshot.activeId }, interactive = chatInteractive, onOpenWebPage = onOpenWebPage, onStop = runtime::stopReply)
                 }
             }
         }
@@ -64,7 +69,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                                 if (timestamp > 0L) DateFormat.getTimeFormat(context).format(Date(timestamp)) else null
                             }
                             BexSidebarRecent(
-                                title = chat.messages.firstOrNull { it.role == ChatRole.USER }?.text
+                                title = chat.title.ifBlank { chat.messages.firstOrNull { it.role == ChatRole.USER }?.text?.take(80).orEmpty() }.takeIf { it.isNotBlank() }
                                     ?: stringResource(R.string.chat_new_conversation), time = time,
                                 selected = chat.id == snapshot.activeId,
                                 onClick = {
@@ -87,6 +92,11 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
         BexPageOverlay(visible = settingsOpen, onBack = { settingsOpen = false },
             onOpened = { settingsSettled = true }, onClosed = { settingsSettled = false }) {
             SettingsScreen(snapshot, runtime, active = settingsOpen, onBack = { settingsOpen = false }, onOpenSource = onOpenSource, preparePages = settingsSettled)
+        }
+        BexPageOverlay(visible = detailsId != null, onBack = { detailsId = null }, onClosed = { retainedDetailsId = null }) {
+            snapshot.conversations.firstOrNull { it.id == (detailsId ?: retainedDetailsId) }?.let { chat ->
+                ConversationDetails(chat, snapshot.settings, runtime.liveState(chat.id), onBack = { detailsId = null })
+            }
         }
         if (!startupFinished || !snapshot.ready) BexStartupScreen(snapshot.ready, snapshot.failure,
             onRetry = runtime::reload, onFinished = { startupFinished = true })

@@ -17,11 +17,13 @@ data class ChatMessage(
     val toolExecutions: List<ToolExecutionStatus> = emptyList(),
     val trace: List<ConversationTraceNode> = emptyList(),
     val durationMs: Long? = null,
+    val systemPrompt: List<String> = emptyList(),
 )
 data class Conversation(
     val id: String = UUID.randomUUID().toString(),
     val messages: List<ChatMessage> = emptyList(),
     val selection: ConversationSelection? = null,
+    val title: String = "",
 )
 
 data class ConversationSelection(val connectionId: String?, val modelId: String, val thinking: ThinkingEffort)
