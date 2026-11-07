@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import com.agentlab.bex.layer06_common.model.*
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
