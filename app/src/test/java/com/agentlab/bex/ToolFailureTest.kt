@@ -97,4 +97,20 @@ class ToolFailureTest {
         assertTrue(task.isCancelled)
         assertEquals(2, released)
     }
+    @Test fun uncertainActionsPreserveKnownResultAndPermissionCauseWithoutCredentials() = runBlocking {
+        val profile = ModelProfile(id = "test", model = "test", apiKey = "private-api-key")
+        val settings = AiSettings().selectProfile(listOf(profile), profile.id)
+        val tool = object : SampleTool() {
+            override suspend fun execute(call: ToolCall, context: ToolContext): String = throw OperationUncertainException("""{"accepted":true}""", SecurityException("INJECT_EVENTS permission denied private-api-key"))
+        }
+        val statuses = mutableListOf<ToolExecutionStatus>()
+        val result = JSONObject(ToolRegistry(listOf(tool), settings, onStatus = { statuses.add(it) }).execute(call))
+        assertTrue(result.getBoolean("operation_may_have_executed"))
+        assertTrue(JSONObject(result.getString("execution_result")).getBoolean("accepted"))
+        assertTrue(result.getBoolean("permission_denied"))
+        assertTrue(result.getString("reason").contains("INJECT_EVENTS"))
+        assertFalse(result.toString().contains("private-api-key"))
+        assertEquals("OPERATION_UNCERTAIN", statuses.last().errorCode)
+    }
+
 }

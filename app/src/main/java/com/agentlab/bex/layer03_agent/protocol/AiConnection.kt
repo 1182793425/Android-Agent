@@ -9,6 +9,7 @@ typealias AiToolResult = ToolResult
 typealias AiToolExchange = ToolExchange
 data class AiRequest(val messages: List<ChatMessage>, val settings: AiSettings,
     val tools: List<AiToolDefinition> = emptyList(), val exchanges: List<AiToolExchange> = emptyList(),
+    val frames: List<VisionFrame> = emptyList(),
     /** 当前请求的累计文本快照；回调可能运行在 IO 线程，不能直接修改 UI 状态。 */
     val onProgress: ((AiProgress) -> Unit)? = null)
 

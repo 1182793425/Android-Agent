@@ -32,9 +32,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.R
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.StateFlow
 
 /** 对话页只组装界面；草稿内容在输入区内部读取，页面只响应已发送的消息。 */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun ChatScreen(
     snapshot: ChatSnapshot,
@@ -55,6 +57,7 @@ fun ChatScreen(
     onSources: (ChatMessage) -> Unit,
     interactive: Boolean = true,
     onOpenWebPage: (String) -> Boolean,
+    onDraftChange: (String, String) -> Unit, loadDraft: suspend (String) -> String,
 ) {
     val messages = snapshot.active?.messages.orEmpty()
     val conversationId = snapshot.activeId.orEmpty()
@@ -67,6 +70,13 @@ fun ChatScreen(
         positions.keys.retainAll(retainedIds)
     }
     val inputState = remember(conversationId) { drafts.getOrPut(conversationId) { TextFieldState() } }
+    LaunchedEffect(conversationId, messages.isEmpty(), inputState) {
+        val initial = inputState.text.toString()
+        val restored = try { loadDraft(conversationId) } catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(_: Exception) { "" }
+        if(initial.isEmpty() && inputState.text.toString() == initial && restored.isNotEmpty()) inputState.edit { append(restored) }
+        snapshotFlow { inputState.text.toString() }.debounce(500).collect { onDraftChange(conversationId, it) }
+    }
+    DisposableEffect(conversationId, inputState) { onDispose { onDraftChange(conversationId, inputState.text.toString()) } }
     val initialScrollToEnd = remember(conversationId) { conversationId !in positions }
     val listState = remember(conversationId) {
         positions.getOrPut(conversationId) { LazyListState() }
@@ -97,7 +107,7 @@ fun ChatScreen(
                     ),
             ) {
                 BexHeader(
-                    center = { ConversationHeading(snapshot.active?.title.orEmpty(), interactive, onDetails) },
+                    center = { ConversationHeading(snapshot.active?.title.orEmpty(), interactive && messages.isNotEmpty(), onDetails) },
                     leading = {
                         BexButton(onClick = {
                             focusManager.clearFocus()

@@ -97,6 +97,7 @@ class ChatCompletionsConnection : AiConnection {
             messages.put(wire)
         }
         request.exchanges.forEach(::appendExchange)
+        com.agentlab.bex.layer03_agent.connections.vision.VisionEncoding.append(messages, request.frames, ConversationProtocol.OPENAI_CHAT_COMPLETIONS)
         val body = JSONObject().put("model", profile.model).put("messages", messages).put("stream", profile.dialect == ReasoningDialect.QWEN)
         if (profile.customReasoning || deepSeekTools || profile.explicitOff || request.settings.thinking != ThinkingEffort.OFF) thinking(body, profile, request.settings.thinking)
         if (request.tools.isNotEmpty()) {

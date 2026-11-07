@@ -25,6 +25,7 @@ class ResponsesConnection : JsonProtocolConnection() {
             exchange.results.forEach { result -> input.put(JSONObject().put("type", "function_call_output")
                 .put("call_id", result.callId).put("output", result.content)) }
         }
+        com.agentlab.bex.layer03_agent.connections.vision.VisionEncoding.append(input, request.frames, ConversationProtocol.OPENAI_RESPONSES)
         val body = JSONObject().put("model", profile.model).put("input", input).put("stream", false)
             .put("store", false).put("include", JSONArray().put("reasoning.encrypted_content")).put("max_output_tokens", 8192)
         val effort = request.settings.thinking

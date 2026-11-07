@@ -81,6 +81,10 @@ class AgentRecordStorage(context: Context) :
                 .use { if (it.moveToFirst()) decrypt(it.getString(0)) else null }
         }
 
+    override suspend fun page(namespace: String, limit: Int, offset: Int): Map<String, String> = withContext(Dispatchers.IO) {
+        require(limit in 1..1000 && offset >= 0)
+        buildMap { readableDatabase.query("records", arrayOf("id", "value"), "space=?", arrayOf(namespace), null, null, "rowid DESC", offset.toString() + "," + limit).use { cursor -> while(cursor.moveToNext()) put(cursor.getString(0), decrypt(cursor.getString(1))) } }
+    }
     override suspend fun list(namespace: String): Map<String, String> =
         withContext(Dispatchers.IO) {
             buildMap {

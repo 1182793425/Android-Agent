@@ -17,6 +17,9 @@ class ToolContext(
     val conversationId: String? = null,
     val turnId: String? = null,
     onWebEvidence: (WebEvidence) -> Unit = {},
+    private val onContextProjection: (ContextProjection) -> Unit = {},
+    private val readArchive: (String) -> String? = { null },
+    private val onVisionFrame: (VisionFrame) -> Unit = {},
     private val onProgress: (ToolProgress) -> Unit = {},
 ) {
     private val lock = Any()
@@ -33,6 +36,10 @@ class ToolContext(
         resourceFailure = error
         resourceCloseFailed.set(true)
     }
+
+    fun recordContextProjection(projection: ContextProjection) { synchronized(lock) { if(!released) onContextProjection(projection) } }
+    fun archivedResult(reference: String): String? = synchronized(lock) { check(!released) { "CONTEXT_RELEASED" }; readArchive(reference) }
+    fun recordVisionFrame(frame: VisionFrame) { synchronized(lock) { if (!released) onVisionFrame(frame) } }
 
     /** 每个能力在实际阶段切换或取得真实工作量时调用；结束后的迟到进度被丢弃。 */
     fun reportProgress(progress: ToolProgress) {

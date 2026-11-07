@@ -6,6 +6,8 @@ interface RecordRepository {
 
     suspend fun get(namespace: String, id: String): String? = list(namespace)[id]
 
+    suspend fun page(namespace: String, limit: Int, offset: Int = 0): Map<String, String> { require(limit in 1..1000 && offset >= 0); return list(namespace).entries.toList().asReversed().drop(offset).take(limit).associate { it.toPair() } }
+
     suspend fun list(namespace: String): Map<String, String>
 
     suspend fun put(namespace: String, id: String, value: String)

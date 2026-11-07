@@ -27,6 +27,7 @@ class MessagesConnection : JsonProtocolConnection() {
                     .put("tool_use_id", result.callId).put("content", result.content)) }
             }))
         }
+        com.agentlab.bex.layer03_agent.connections.vision.VisionEncoding.append(messages, request.frames, ConversationProtocol.ANTHROPIC_MESSAGES)
         val body = JSONObject().put("model", profile.model).put("messages", messages).put("stream", false).put("max_tokens", 8192)
         if (system.isNotBlank()) body.put("system", system)
         if (request.settings.thinking != ThinkingEffort.OFF) body.put("thinking", JSONObject().put("type", "adaptive"))

@@ -10,8 +10,24 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
     private val turnId: String? = null,
     private val authorize: suspend (ToolCall) -> Boolean = { false },
     private val onStatus: (ToolExecutionStatus) -> Unit = {}) {
+    private val projections = linkedMapOf<String, ContextProjection>()
+    private val archive = mutableMapOf<String, String>()
+    data class RequestView(val exchanges: List<ToolExchange>, val replacements: Int)
+    fun contextView(exchanges: List<ToolExchange>): RequestView {
+        val latest = projections.entries.associate { it.value.group to it.key }
+        var count = 0
+        val view = exchanges.map { exchange -> exchange.copy(results = exchange.results.map { result ->
+            val projection = projections[result.callId]
+            if(projection != null && latest[projection.group] != result.callId) { count++; result.copy(content = projection.preview) } else result
+        }) }
+        return RequestView(view, count)
+    }
+    private val invocations = mutableMapOf<String, Int>()
     private val operations = linkedMapOf<String, AgentTool>()
     val definitions: List<ToolDefinition>
+    private val vision = mutableListOf<VisionFrame>()
+    private var newVision = false
+    fun takeVisionFrames(): List<VisionFrame> = if(newVision) vision.toList().also { newVision = false } else emptyList()
     val webEvidence = mutableListOf<WebEvidence>()
     private val completed = mutableMapOf<Pair<String, String>, CachedResult>()
 
@@ -40,7 +56,9 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
         return try {
             currentCoroutineContext().ensureActive()
             val capability = operations[call.name]
-            val activeReporter = ToolExecutionReporter(call, capability, onStatus, conversationId, turnId)
+            val invocation = (invocations[call.name] ?: 0) + 1
+            invocations[call.name] = invocation
+            val activeReporter = ToolExecutionReporter(call, capability, onStatus, conversationId, turnId, invocation)
             reporter = activeReporter
             executeRegistered(call, capability, activeReporter)
         } catch (e: CancellationException) {
@@ -76,8 +94,10 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             }
         }
         val evidence = mutableListOf<WebEvidence>()
+        var frame: VisionFrame? = null
+        var projection: ContextProjection? = null
         val context = ToolContext(settings, conversationId = conversationId, turnId = turnId, onWebEvidence = { evidence.add(it) },
-            onProgress = { reporter.update(progress = it) })
+            onProgress = { reporter.update(progress = it) }, onVisionFrame = { frame = it }, onContextProjection = { projection = it }, readArchive = { archive[it] })
         val heartbeat = launch { while (isActive) { delay(1_000); reporter.heartbeat() } }
         var cacheable = false
         var cleanupError: String? = null
@@ -154,11 +174,14 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
         val failed = json?.optBoolean("failed") == true || json?.optBoolean("isError") == true ||
             json?.let { it.has("error") && !it.isNull("error") } == true || evidence.any { it.failed }
         val timeout = timedOut || json?.optBoolean("timed_out") == true
-        val code = cleanupError ?: if (timeout) "TOOL_TIMEOUT" else if (failed) "TOOL_EXECUTION_FAILED" else null
+        val knownError = json?.optString("error")?.takeIf { it in setOf("PERMISSION_DENIED", "NETWORK_TIMEOUT", "NETWORK_UNAVAILABLE", "USER_DECLINED", "TOOL_DISABLED") }
+        val code = cleanupError ?: if (timeout) "TOOL_TIMEOUT" else if(json?.optBoolean("operation_may_have_executed") == true) "OPERATION_UNCERTAIN" else if (failed) knownError ?: "TOOL_EXECUTION_FAILED" else null
         reporter.update(when { cleanupError != null -> ToolExecutionPhase.FAILED; timeout -> ToolExecutionPhase.TIMED_OUT
             failed -> ToolExecutionPhase.FAILED; else -> ToolExecutionPhase.SUCCEEDED }, error = code)
         if (cleanupError != null) return@coroutineScope JSONObject().put("error", cleanupError)
             .put("execution_result", result).put("cleanup_details", cleanupDetail ?: cleanupError).put("failed", true).toString()
+        if(!timeout) projection?.let { projections[call.id] = it; archive.putIfAbsent(it.reference, result) }
+        if (!failed && !timeout) frame?.let { if(vision.size == 2) vision.removeAt(0); vision.add(it); newVision = true }
         if (cacheable && !failed && !timeout && allowCache) completed[key] = CachedResult(result, evidence.toList())
         result
     }

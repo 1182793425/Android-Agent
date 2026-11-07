@@ -24,6 +24,7 @@ import com.agentlab.bex.layer06_common.model.*
 @Composable
 fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage: (String) -> Boolean, onPickFile: () -> Unit, onPickFolder: () -> Unit, onVoiceInput: () -> Unit) {
     val snapshot by runtime.state.collectAsState()
+    var screenOpen by rememberSaveable { mutableStateOf(false) }
     var recordsOpen by rememberSaveable { mutableStateOf(false) }
     var recordsConversation by rememberSaveable { mutableStateOf("") }
     var sourceMessageId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -43,6 +44,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
     val context = LocalContext.current
     BexBackHandler {
         when {
+            screenOpen -> { screenOpen = false; true }
             recordsOpen -> { recordsOpen = false; true }
             sourceMessageId != null -> { sourceMessageId = null; true }
             detailsId != null -> { detailsId = null; true }
@@ -55,11 +57,11 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
         if (snapshot.ready) {
             Box(Modifier.fillMaxSize()) {
                 // 聊天舞台不因设置页或侧栏切换而卸载，草稿、光标与滚动状态原位保留。
-                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null && sourceMessageId == null && !recordsOpen
+                val chatInteractive = startupFinished && !settingsOpen && !drawerOpen && detailsId == null && sourceMessageId == null && !recordsOpen && !screenOpen
                 BexRetainedPage(settingsOpen && settingsSettled, Modifier.fillMaxSize().then(if (!chatInteractive) Modifier.clearAndSetSemantics {} else Modifier)) {
                     ChatScreen(snapshot.copy(settings = snapshot.settings.forConversation(snapshot.active),
                         failure = snapshot.conversationFailures[snapshot.activeId] ?: snapshot.failure), runtime.liveState(snapshot.activeId.orEmpty()), runtime::send, runtime::newConversation, { drawerOpen = true }, runtime::retry,
-                        runtime::selectModel, runtime::selectThinking, onWebSearch = runtime::setWebSearchAndRead,
+                        onModel = runtime::selectModel, onThinking = runtime::selectThinking, onDraftChange = runtime::saveDraft, loadDraft = runtime::loadDraft, onWebSearch = runtime::setWebSearchAndRead,
                         onPickFile = onPickFile, onPickFolder = onPickFolder, onVoiceInput = onVoiceInput, onRemoveAttachment = runtime::removeAttachment,
                         onApprovalMode = runtime::setApprovalMode, onReviewer = runtime::setApprovalReviewer,
                         onResolveConfirmation = runtime::resolveActionConfirmation,
@@ -97,6 +99,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                         }
                     },
                     footer = {
+                        BexSidebarAction(stringResource(R.string.screen_access_title), R.drawable.ic_lightbulb, { screenOpen = true; drawerOpen = false }, Modifier.weight(1f))
                         BexSidebarAction(stringResource(R.string.agent_records), R.drawable.ic_file, {
                             recordsConversation = snapshot.activeId.orEmpty(); recordsOpen = true; drawerOpen = false
                         }, Modifier.weight(1f))
@@ -121,6 +124,9 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
                 ReplySourcesPage(message, onBack = { sourceMessageId = null }, onOpenWebPage = onOpenWebPage)
             }
         }
+        BexPageOverlay(visible = screenOpen, onBack = { screenOpen = false }) {
+            com.agentlab.bex.layer02_ui.chat.ScreenTaskPage(runtime, screenOpen) { screenOpen = false }
+        }
         BexPageOverlay(visible = recordsOpen, onBack = { recordsOpen = false }) {
             com.agentlab.bex.layer02_ui.chat.AgentRecordsPage(runtime, recordsConversation, recordsOpen) { recordsOpen = false }
         }
@@ -139,6 +145,7 @@ fun BexApp(runtime: ExecutionRuntime, onOpenSource: () -> Boolean, onOpenWebPage
 }
 
 internal fun failureText(failure: ChatFailure): Int = when (failure) {
+    ChatFailure.IMAGE_INPUT_REJECTED -> R.string.error_image_input
     ChatFailure.CONFIGURATION -> R.string.error_configuration
     ChatFailure.CAPABILITY_CONFIGURATION -> R.string.error_capability_configuration
     ChatFailure.CAPABILITY_CONFLICT -> R.string.error_capability_conflict

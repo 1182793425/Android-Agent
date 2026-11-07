@@ -28,7 +28,7 @@ import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.flow.StateFlow
 
-private enum class TimelineRowKind { TIME, USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT, ACTIONS }
+private enum class TimelineRowKind { TIME, CONTEXT_NOTE, USER, SUMMARY, THINKING, TOOL, STATUS, DETAIL, BODY, HINT, ACTIONS }
 private data class TimelineRow(val key: String, val kind: TimelineRowKind, val message: ChatMessage? = null,
     val block: MarkdownRenderBlock? = null, val messageId: String = message?.id.orEmpty(),
     val node: ConversationTraceNode? = null, val status: ToolExecutionStatus? = null,
@@ -107,6 +107,7 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
     val rowGroups = TimelineRowGroups()
     with(rowGroups) {
         timeline.forEach { message -> key(message.id) {
+                if(message.contextReplacements > 0) add(TimelineRow(message.id + ":context-note", TimelineRowKind.CONTEXT_NOTE, message))
                 if (message.createdAt > 0) add(TimelineRow(message.id + ":time", TimelineRowKind.TIME, message))
                 if (message.role == ChatRole.USER) add(TimelineRow(message.id, TimelineRowKind.USER, message))
                 else {
@@ -263,6 +264,7 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
                 placementSpec = null,
                 fadeOutSpec = if (animateDetails) rowMotion.spec(false) else null)) {
                 when (row.kind) {
+                    TimelineRowKind.CONTEXT_NOTE -> if(message != null) BexText(stringResource(R.string.context_projection_note, message.contextReplacements), style = BexTheme.caption, color = BexTheme.colors.muted)
                     TimelineRowKind.TIME -> if (message != null) BexText(
                         java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z").format(java.time.Instant.ofEpochMilli(message.createdAt).atZone(java.time.ZoneId.systemDefault())),
                         Modifier.fillMaxWidth().padding(vertical = BexStyle.sm), color = BexTheme.colors.muted, style = BexTheme.caption)

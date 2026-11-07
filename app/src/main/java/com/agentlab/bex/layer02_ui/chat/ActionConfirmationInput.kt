@@ -35,6 +35,7 @@ internal fun ActionConfirmationInput(request: ActionConfirmation, interactive: B
                     val label = stringResource(when (key) {
                         "preview_truncated" -> R.string.confirm_preview_truncated
                         "operation" -> R.string.confirm_operation
+                        "device_context" -> R.string.confirm_device_context
                         "arguments" -> R.string.confirm_arguments
                         "previous" -> R.string.confirm_previous
                         "minutes" -> R.string.confirm_snooze_minutes

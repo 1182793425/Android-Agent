@@ -77,8 +77,9 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             return parts.mapIndexed { index, part -> ConversationTraceNode("$messageId:r$currentRound:p$index", part.kind, part.text) }
         }
         val exchanges = mutableListOf<AiToolExchange>()
+        var contextReplacements = 0
         fun publish() {
-            onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning,
+            onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning, contextReplacements = contextReplacements,
                 trace = committedTrace.toList() + currentTrace(includePending = true),
                 toolExecutions = statuses.values.toList(), toolExchanges = exchanges.map { it.copy(continuation = null) }), phase, statuses.values.toList()))
         }
@@ -105,15 +106,19 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "STARTED")
             val stopPrompt = if (reportObstacle) listOf(ChatMessage(role = ChatRole.SYSTEM,
                 text = "同一操作连续失败两次。本轮停止行动，仅根据实际结果报告尝试、障碍和必要下一步，不编造成功。")) else emptyList()
-            val result = try { connection.complete(AiRequest(prefix + stopPrompt + messages, settings,
-                tools = if (reportObstacle) emptyList() else tools.definitions, exchanges = exchanges.toList(),
+            val view = tools.contextView(exchanges.toList())
+            synchronized(progressLock) { contextReplacements = view.replacements; publish() }
+            val projectionPrompt = if(view.replacements > 0) listOf(ChatMessage(role = ChatRole.SYSTEM, text = com.agentlab.bex.layer03_agent.prompt.ContextProjectionPrompt.note(view.replacements))) else emptyList()
+            val frames = tools.takeVisionFrames()
+            val result = try { connection.complete(AiRequest(prefix + stopPrompt + projectionPrompt + messages, settings,
+                tools = if (reportObstacle) emptyList() else tools.definitions, exchanges = view.exchanges, frames = frames,
                 onProgress = { progress -> synchronized(progressLock) {
                     current = progress
                     phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.connected && progress.text.isEmpty()))
                         ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
                     publish()
                 } })).also { ProtocolTextGuard.validate(it.text) } } catch (e: Exception) {
-                    ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", if (e is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED", e); throw e
+                    ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", if (e is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED", e); if (frames.isNotEmpty() && e is AiException && e.failure == ChatFailure.REQUEST_REJECTED) throw AiException(ChatFailure.IMAGE_INPUT_REJECTED); throw e
                 }
             ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "COMPLETED")
             synchronized(progressLock) {
@@ -121,7 +126,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 if (current.text != result.text || current.reasoning != result.reasoning.orEmpty())
                     current = AiProgress(result.text, result.reasoning.orEmpty())
             }
-            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text, systemPrompt = (prefix + stopPrompt).map { it.text },
+            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text, systemPrompt = (prefix + stopPrompt + projectionPrompt).map { it.text }, contextReplacements = contextReplacements,
                 provider = result.provider, model = result.model, webEvidence = evidence.toList(),
                 toolExchanges = exchanges.map { it.copy(continuation = null) }, reasoningText = result.reasoning,
                 toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model,

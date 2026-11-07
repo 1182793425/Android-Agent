@@ -34,6 +34,8 @@ import com.agentlab.bex.layer04_agent_tools.capabilities.skillmanagement.src.Ski
 import com.agentlab.bex.layer06_common.model.CapabilityConfig
 
 class BexApplication : Application() {
+    lateinit var screen: ScreenCoordinator
+        private set
     lateinit var documentTree: com.agentlab.bex.layer05_androidapi.DocumentTreeApi
         private set
     lateinit var notifications: com.agentlab.bex.layer05_androidapi.NotificationApi
@@ -63,6 +65,7 @@ class BexApplication : Application() {
                 runtime.requestActionConfirmation(requireNotNull(context.conversationId), requireNotNull(context.turnId), operation, fields, choices)
             }
         records = com.agentlab.bex.layer07_storage.AgentRecordStorage(this)
+        screen = ScreenCoordinator(com.agentlab.bex.layer05_androidapi.screen.ScreenApi(this), records)
         documentTree = com.agentlab.bex.layer05_androidapi.DocumentTreeApi(this, records)
         notifications = com.agentlab.bex.layer05_androidapi.NotificationApi(this, records)
         documents = com.agentlab.bex.layer05_androidapi.DocumentApi(this)
@@ -74,7 +77,33 @@ class BexApplication : Application() {
             override suspend fun list(conversation: String) = tasks.list(conversation)
             override suspend fun cancel(conversation: String, id: String) = tasks.cancel(conversation, id)
         }
+        val appLauncher = AppLaunchApi(this)
+        val coordinatedLauncher = object : com.agentlab.bex.layer06_common.model.AppLaunchActions {
+            override suspend fun open(packageName: String) = appLauncher.open(packageName)
+            override suspend fun open(packageName: String, conversation: String?, turn: String?) = kotlinx.coroutines.withContext(com.agentlab.bex.layer06_common.model.DeviceCallIdentity(conversation.orEmpty(), turn.orEmpty())) { screen.openApp(conversation, turn, packageName) { inTask -> if(inTask) appLauncher.openForScreen(packageName) else appLauncher.open(packageName) } }
+        }
         val capabilities = listOf(
+            com.agentlab.bex.layer04_agent_tools.capabilities.context.ReadArchivedToolResult(),
+            com.agentlab.bex.layer04_agent_tools.capabilities.content.InspectWorkspaceImage(com.agentlab.bex.layer05_androidapi.WorkspaceVisionApi(documents)),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.GetDeviceCapabilities(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.EnableScreenAccess(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.AuthorizeShizuku(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.BeginScreenTask(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.ExtendScreenScope(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.ObserveScreen(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.CaptureScreen(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.ClickScreenNode(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.LongClickScreenNode(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.SetScreenText(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.ScrollScreenNode(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.TapScreen(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.SwipeScreen(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.ScreenBack(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.WaitForScreen(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.FinishScreenTask(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.FindScreenExperience(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.UseScreenExperience(screen),
+            com.agentlab.bex.layer04_agent_tools.capabilities.screen.RequestScreenTakeover(screen),
             com.agentlab.bex.layer04_agent_tools.capabilities.location.GetCurrentLocation(locationApi),
             com.agentlab.bex.layer04_agent_tools.capabilities.documenttree.ListAuthorizedDocuments(documentTree),
             com.agentlab.bex.layer04_agent_tools.capabilities.documenttree.ReadAuthorizedText(documentTree),
@@ -103,7 +132,7 @@ class BexApplication : Application() {
             com.agentlab.bex.layer04_agent_tools.capabilities.documents.MoveWorkspaceFile(documents),
             com.agentlab.bex.layer04_agent_tools.capabilities.documents.DeleteWorkspaceFile(documents),
             SearchApps(AppSearchApi(this)),
-            OpenApp(AppLaunchApi(this)),
+            OpenApp(coordinatedLauncher),
             CreateAlarm(alarmApi, approval),
             GetNextAlarm(alarmApi, approval),
             ShowAlarms(alarmApi, approval),
@@ -134,9 +163,23 @@ class BexApplication : Application() {
                 path
             }
         }) { conversation -> runtime.state.value.let { it.settings.forConversation(requireNotNull(it.conversations.firstOrNull { chat -> chat.id == conversation }) { "CONVERSATION_NOT_FOUND" }) } }
+        tasks.onTurnSettled = screen::settle
+        runtime.bindScreen(screen)
+        screen.onStop = { conversation, turn -> tasks.interruptRunning(turn); runtime.stopScreenOwner(conversation, turn) }
+        val overlayController = ScreenOverlayController(runtime)
+        runtime.approvalOverlay = overlayController::approval
+        val controlNotifications = com.agentlab.bex.layer05_androidapi.screen.ScreenControlNotifications(this)
+        screen.onControls = { task ->
+            runCatching { overlayController.controls(task) }.onFailure { com.agentlab.bex.layer06_common.model.ExecutionLog.record(task?.conversation, stage="screen-overlay", outcome="FAILED", error=it) }
+            runCatching { controlNotifications.show(task) }.onFailure { com.agentlab.bex.layer06_common.model.ExecutionLog.record(task?.conversation, stage="screen-notification", outcome="FAILED", error=it) }
+        }
+        com.agentlab.bex.layer05_androidapi.screen.ScreenControlReceiver.callback = { id, action ->
+            if(screen.state.value?.id == id) { if(action == "stop") screen.stop() else if(action == "pause") screen.pause() }
+        }
+        com.agentlab.bex.layer05_androidapi.screen.ScreenAccessibilityService.emergencyStop = { screen.stop() }
         runtime.bindAgentRecords(records, tasks)
         backgroundScope.launch {
-            try { tasks.recoverQueued() }
+            try { screen.recover(); tasks.recoverQueued() }
             catch(e: kotlinx.coroutines.CancellationException) { throw e }
             catch(e: Exception) { com.agentlab.bex.layer06_common.model.ExecutionLog.record(stage="task-recovery",outcome="FAILED",error=e) }
         }

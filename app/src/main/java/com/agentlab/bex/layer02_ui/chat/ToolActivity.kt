@@ -63,6 +63,9 @@ private fun ProcessText(text: String, running: Boolean) {
 internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, interactive: Boolean, live: Boolean,
     onClick: () -> Unit, loading: Boolean = false) {
     val name = if (status == null) stringResource(R.string.process_tool) else when (status.display.kind) {
+        ToolDisplayKind.CONTEXT_READ -> stringResource(R.string.context_read_history)
+        ToolDisplayKind.SCREEN -> screenToolLabel(status.operation)
+        ToolDisplayKind.IMAGE_INSPECTION -> stringResource(R.string.screen_image_inspect)
         ToolDisplayKind.WEB_SEARCH -> stringResource(R.string.web_search)
         ToolDisplayKind.WEB_READ -> stringResource(R.string.tool_web_read)
         ToolDisplayKind.SEARCH_APPS -> stringResource(R.string.capability_search_apps)
@@ -84,7 +87,8 @@ internal fun ToolProcessHeader(status: ToolExecutionStatus?, expanded: Boolean, 
     })
     val result = if (status?.phase == ToolExecutionPhase.SUCCEEDED || status?.phase == ToolExecutionPhase.CACHED)
         stringResource(R.string.tool_header_timed, outcome, (status.elapsedMs / 1000).toInt()) else outcome
-    ProcessHeader(stringResource(R.string.process_tool_label, name, result), live && status?.active != false,
+    val occurrence = if((status?.invocation ?: 1) > 1) stringResource(R.string.tool_invocation, status!!.invocation) else ""
+    ProcessHeader(stringResource(R.string.process_tool_label, name, result) + occurrence, live && status?.active != false,
         expanded, interactive, onClick, loading = loading)
 }
 
@@ -107,6 +111,7 @@ internal fun ToolProcessMetrics(status: ToolExecutionStatus) {
             ToolProgressStep.FINISHING -> R.string.tool_releasing
         }
     }), style = BexTheme.caption, color = BexTheme.colors.muted)
+    if(!status.active && status.errorCode != null) BexText(stringResource(when(status.errorCode) { "PERMISSION_DENIED" -> R.string.tool_error_permission; "NETWORK_TIMEOUT", "TOOL_TIMEOUT" -> R.string.tool_error_timeout; "NETWORK_UNAVAILABLE" -> R.string.tool_error_network; "OPERATION_UNCERTAIN" -> R.string.tool_error_uncertain; "USER_DECLINED" -> R.string.tool_error_declined; else -> R.string.tool_error_details }), style = BexTheme.caption, color = BexTheme.colors.error)
     val fraction = status.progress.fraction.takeIf { status.active }
     if (fraction != null) BexText(stringResource(R.string.tool_percent, (fraction * 100).toInt()), style = BexTheme.caption)
     else if (status.active && status.progress.completed != null && status.progress.unit != ToolProgressUnit.UNITS)

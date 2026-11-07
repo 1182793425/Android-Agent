@@ -5,14 +5,14 @@ import com.agentlab.bex.layer06_common.model.*
 /** 单次调用的线程安全状态出口，终态只发布一次，心跳只更新耗时。 */
 internal class ToolExecutionReporter(
     call: ToolCall, capability: AgentTool?, private val sink: (ToolExecutionStatus) -> Unit,
-    private val conversationId: String? = null, private val turnId: String? = null,
+    private val conversationId: String? = null, private val turnId: String? = null, invocation: Int = 1,
 ) {
     private val started = System.nanoTime()
     private var status = ToolExecutionStatus(call.id, capability?.id.orEmpty(), call.name,
         capability?.type ?: CapabilityType.FUNCTION_CALL,
         (capability?.executionDescriptor(call) ?: ToolExecutionDescriptor(ToolDisplayKind.OTHER, call.name)).let {
             it.copy(name = it.name.take(180).map { char -> if (char.isISOControl()) ' ' else char }.joinToString(""))
-        })
+        }, invocation = invocation)
     private var ended = false
     private var lastEmit = 0L
 

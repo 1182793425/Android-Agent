@@ -42,7 +42,7 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
     }
     val messages = remember(chat.messages, pending.message) { chat.messages + listOfNotNull(pending.message?.takeIf { next -> chat.messages.none { it.id == next.id } }) }
     val labels = listOf(R.string.details_user, R.string.details_assistant, R.string.details_system,
-        R.string.process_thought, R.string.details_tool_arguments, R.string.details_tool_result, R.string.details_web_evidence).map { stringResource(it) }
+        R.string.process_thought, R.string.details_tool_arguments, R.string.details_tool_result, R.string.details_web_evidence, R.string.details_context_view, R.string.details_context_projection).map { stringResource(it) }
     val rows by produceState<List<ContextRow>>(emptyList(), messages, settings, logsTab, labels) {
         if (!logsTab) value = withContext(Dispatchers.Default) {
             val prompts = mutableSetOf<String>()
@@ -58,6 +58,7 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
                 }
                 messages.asReversed().forEachIndexed { number, message ->
                     val sentAt = if (message.createdAt > 0) java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z").format(java.time.Instant.ofEpochMilli(message.createdAt).atZone(java.time.ZoneId.systemDefault())) else ""
+                    if(message.contextReplacements > 0) append(message.id + ":projection-note", labels[7], labels[8], false)
                     val heading = "$sentAt · ${number + 1} · ${if (message.role == ChatRole.USER) labels[0] else if (message.role == ChatRole.SYSTEM) labels[2] else labels[1]}"
                     message.systemPrompt.forEachIndexed { index, prompt ->
                         if (prompts.add(prompt)) append("${message.id}:system:$index", labels[2], prompt)

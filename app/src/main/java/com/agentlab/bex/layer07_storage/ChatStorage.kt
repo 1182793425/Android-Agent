@@ -84,6 +84,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         item.getString("id"), ChatRole.valueOf(item.getString("role")), item.getString("text"),
         item.optString("provider").takeIf { it.isNotEmpty() }, item.optString("model").takeIf { it.isNotEmpty() },
         delivery = runCatching { MessageDelivery.valueOf(item.optString("delivery", "COMPLETE")) }.getOrDefault(MessageDelivery.COMPLETE).let { if (it == MessageDelivery.STREAMING) MessageDelivery.INTERRUPTED else it },
+        contextReplacements = item.optInt("contextReplacements", 0).coerceAtLeast(0),
         createdAt = item.optLong("createdAt", 0L), webEvidence = ChatEvidenceJson.readWeb(item.optJSONArray("webEvidence")),
         toolExchanges = ChatEvidenceJson.readTrace(item.optJSONArray("toolExchanges")),
         reasoningText = item.optString("reasoningText").takeIf { it.isNotEmpty() },
@@ -94,10 +95,10 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         durationMs = if (item.has("durationMs") && !item.isNull("durationMs")) item.optLong("durationMs").coerceAtLeast(0) else null,
     )
     private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
-        .put("delivery", message.delivery.name).put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
+        .put("contextReplacements", message.contextReplacements).put("delivery", message.delivery.name).put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
         .put("webEvidence", ChatEvidenceJson.writeWeb(message.webEvidence)).put("toolExchanges", ChatEvidenceJson.writeTrace(message.toolExchanges))
         .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")
-        .put("toolExecutions", ToolExecutionJson.write(message.toolExecutions))
+        .put("toolExecutions", ToolExecutionJson.write(message.toolExecutions.map { if(message.delivery != MessageDelivery.COMPLETE && it.active) it.copy(phase = ToolExecutionPhase.CANCELLED) else it }))
         .put("systemPrompt", JSONArray(message.systemPrompt)).put("trace", ConversationTraceJson.write(message.trace)).put("durationMs", message.durationMs)
 
     private fun writeMessage(db: SQLiteDatabase, conversationId: String, position: Int, item: JSONObject) {

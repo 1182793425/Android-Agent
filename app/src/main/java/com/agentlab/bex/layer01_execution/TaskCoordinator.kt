@@ -14,6 +14,7 @@ class TaskCoordinator(
     private val saveResult: (suspend (String, String, String) -> List<String>)? = null,
     private val settings: (String) -> AiSettings,
 ) : TaskActions {
+    var onTurnSettled: suspend (String, String) -> Unit = { _, _ -> }
     suspend fun recoverQueued() {
         for ((id, raw) in records.list("tasks")) {
             val record = JSONObject(raw)
@@ -110,13 +111,17 @@ class TaskCoordinator(
             .toString()
     }
 
+    private val activeJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    fun interruptRunning(id: String) { activeJobs[id]?.cancel() }
     private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     suspend fun run(id: String): Boolean {
         if (!active.add(id)) return false
+        currentCoroutineContext()[Job]?.let { activeJobs[id] = it }
         try {
             return execute(id)
         } finally {
+            activeJobs.remove(id)
             active.remove(id)
         }
     }
@@ -176,6 +181,9 @@ class TaskCoordinator(
                     .toString(),
             )
             return false
+        } finally {
+            activeJobs.remove(id)
+            withContext(NonCancellable) { try { onTurnSettled(task.getString("conversation"), id) } catch(e: Exception) { ExecutionLog.record(task.getString("conversation"), id, "task-settle", "FAILED", e) } }
         }
     }
 }

@@ -21,8 +21,50 @@ class ExecutionRuntime(
     private val chats: ChatStorage,
     private val settingsStore: AiSettingsStorage,
 ) {
+    lateinit var screen: ScreenCoordinator
+        private set
+    fun bindScreen(value: ScreenCoordinator) { screen = value }
+    fun stopScreenOwner(conversation: String, turn: String) {
+        if(liveConversations[conversation]?.value?.executionStatus?.messageId == turn) stopConversation(conversation)
+        scope.launch { try { if(turn.isNotBlank()) { val record = agentRecords?.get("tasks", turn)?.let { org.json.JSONObject(it) }; if(record?.optString("status") in setOf("QUEUED", "RUNNING")) persistentTasks?.cancel(conversation, turn) } } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(conversation, turn, "screen-stop", "FAILED", e) } }
+    }
+    fun stopConversation(id: String) { replyJobs[id]?.cancel() }
+    fun resumeScreen() { scope.launch {
+        try {
+            val pendingTask = screen.state.value ?: return@launch
+            if (pendingTask.conversation in mutable.value.busyIds) return@launch
+            val task = screen.resume() ?: return@launch
+            select(task.conversation)
+            send("继续当前已有屏幕任务，目标摘要：" + task.goal + "；授权应用：" + task.packages.joinToString(",") + "。不要重新创建任务。用户接管已结束，必须重新观察，不沿用旧节点或坐标；若BEX在前台，先返回任务授权的目标应用。")
+        } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(stage="screen-resume", outcome="FAILED", error=e) }
+    } }
+    fun confirmScreen(success: Boolean, learn: Boolean) { scope.launch { try { screen.confirm(success, learn) } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(stage="screen-confirm", outcome="FAILED", error=e) } } }
+    suspend fun screenRecords(namespace: String, offset: Int = 0): Map<String, String> { require(namespace == "screen-tasks" || namespace == "screen-experiences" || namespace.startsWith("screen-events:")); return agentRecords?.page(namespace, if(namespace.startsWith("screen-events:")) 400 else 32, offset).orEmpty() }
+    fun deleteScreenRun(id: String) { scope.launch { try {
+        if(screen.state.value?.id == id) return@launch
+        agentRecords?.list("screen-events:" + id)?.keys?.forEach { agentRecords?.delete("screen-events:" + id, it) }
+        agentRecords?.delete("screen-tasks", id)
+    } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(stage="screen-record-delete", outcome="FAILED", error=e) } } }
+    fun deleteScreenExperience(id: String) { scope.launch { try { agentRecords?.delete("screen-experiences", id) } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(stage="screen-experience-delete", outcome="FAILED", error=e) } } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val storageLock = Mutex()
+    private val draftLock = Mutex()
+    private val draftRevisions = mutableMapOf<String, Long>()
+    private fun draftKey(id: String) = if(mutable.value.conversations.firstOrNull { it.id == id }?.messages?.isEmpty() == true) "new" else id
+    suspend fun loadDraft(id: String): String {
+        val key = draftKey(id); val revision = draftRevisions[key] ?: 0L
+        val text = agentRecords?.get("chat-drafts", key).orEmpty()
+        return if(draftKey(id) == key && (draftRevisions[key] ?: 0L) == revision) text else ""
+    }
+    fun saveDraft(id: String, text: String) {
+        if(id.isBlank() || text.length > 60_000) return
+        val key = draftKey(id); val revision = (draftRevisions[key] ?: 0) + 1; draftRevisions[key] = revision
+        scope.launch { draftLock.withLock {
+            if(draftRevisions[key] != revision) return@withLock
+            try { if(text.isEmpty()) agentRecords?.delete("chat-drafts", key) else agentRecords?.put("chat-drafts", key, text) }
+            catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(stage="draft-storage", outcome="FAILED", error=e) }
+        } }
+    }
     private val settingsLock = Mutex()
     private var inspectionJob: Job? = null
     private var capabilityInspectionJob: Job? = null
@@ -37,6 +79,7 @@ class ExecutionRuntime(
         liveConversations.getOrPut(id) { MutableStateFlow(ChatLiveSnapshot()) }
     var approvalResolved: suspend (ActionConfirmation) -> Unit = {}
     private val approvalLocks = mutableMapOf<String, Mutex>()
+    var approvalOverlay: (ActionConfirmation) -> AutoCloseable? = { null }
     var approvalNotice: suspend (ActionConfirmation) -> Unit = {}
     private var agentRecords: RecordRepository? = null
     private var persistentTasks: TaskActions? = null
@@ -87,11 +130,14 @@ class ExecutionRuntime(
         confirmationWaiters[request.id] = answer
         mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations + (conversationId to request))
         ExecutionLog.record(conversationId, turnId, "confirmation:$operation", "WAITING_USER")
+        var overlay: AutoCloseable? = null
         try {
+            overlay = runCatching { approvalOverlay(request) }.getOrNull()
             runCatching { approvalNotice(request) }
             withTimeoutOrNull(300_000) { answer.await() }.also {
             ExecutionLog.record(conversationId, turnId, "confirmation:$operation", if (it == null) "USER_DECLINED" else "APPROVED")
         } } finally {
+            runCatching { overlay?.close() }
             confirmationWaiters.remove(request.id)
             if (mutable.value.confirmations[conversationId]?.id == request.id)
                 mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - conversationId)
@@ -100,6 +146,11 @@ class ExecutionRuntime(
         }
     }
 
+    fun resolveScreenConfirmation(id: String, choice: String?) {
+        val request = mutable.value.confirmations.values.firstOrNull { it.id == id } ?: return
+        if (request.conversationId != screen.state.value?.conversation || (choice != null && request.choices.isNotEmpty() && request.choices.none { it.id == choice })) return
+        if(confirmationWaiters[id]?.complete(choice) == true) mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - request.conversationId)
+    }
     fun resolveActionConfirmation(id: String, choice: String?) {
         val request = mutable.value.confirmations[mutable.value.activeId] ?: return
         if (request.id != id || (choice != null && request.choices.isNotEmpty() && request.choices.none { it.id == choice })) return
@@ -117,8 +168,9 @@ class ExecutionRuntime(
     }
     init {
         agent.authorizeTool = { call, conversation, turn, settings ->
+            val facts = if(::screen.isInitialized) screen.approvalFacts(conversation, turn, call) else null
             requestActionConfirmation(requireNotNull(conversation), requireNotNull(turn), call.name,
-                mapOf("operation" to call.name, "arguments" to com.agentlab.bex.layer04_agent_tools.ToolInvocationPreview.sanitize(call.arguments, settings), "preview_truncated" to (call.arguments.length > 12_000).toString())) != null
+                (facts?.let { mapOf("device_context" to it) } ?: emptyMap()) + mapOf("operation" to call.name, "arguments" to com.agentlab.bex.layer04_agent_tools.ToolInvocationPreview.sanitize(call.arguments, settings), "preview_truncated" to (call.arguments.length > 12_000).toString())) != null
         }
         reload()
     }
@@ -609,6 +661,7 @@ class ExecutionRuntime(
         val active = current.active ?: return
         if (!current.ready || active.id in current.busyIds || text.isBlank()) return
         if (current.settings.forConversation(active).apiKey.isBlank()) { mutable.value = current.copy(failure = ChatFailure.CONFIGURATION); return }
+        saveDraft(active.id, "")
         val attachments = current.attachments[active.id].orEmpty()
         val content = text.trim() + if (attachments.isEmpty()) "" else "\n\n[User supplied workspace attachments]\n" + attachments.joinToString("\n")
         mutable.value = mutable.value.copy(attachments = mutable.value.attachments - active.id)
@@ -645,6 +698,7 @@ class ExecutionRuntime(
         val startedAt = System.nanoTime()
         val settings = mutable.value.settings.forConversation(chat)
         val messageId = java.util.UUID.randomUUID().toString()
+        if(::screen.isInitialized) screen.bindResumedTurn(chat.id, messageId)
         ExecutionLog.record(chat.id, messageId, "turn", "STARTED")
         val mutableLive = liveConversations.getOrPut(chat.id) { MutableStateFlow(ChatLiveSnapshot()) }
         mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId))
@@ -716,6 +770,7 @@ class ExecutionRuntime(
                 mutableLive.value = mutableLive.value.copy(message = null)
                 mutable.value = mutable.value.copy(busyIds = mutable.value.busyIds - chat.id)
                 replyJobs.remove(chat.id)
+                if (::screen.isInitialized) withContext(NonCancellable) { try { screen.settle(chat.id, messageId) } catch(e: Exception) { ExecutionLog.record(chat.id, stage="screen-settle", outcome="FAILED", error=e) } }
             }
         }
         replyJobs[chat.id] = job
