@@ -11,6 +11,7 @@ import com.agentlab.bex.R
 import com.agentlab.bex.layer01_execution.ExecutionRuntime
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer06_common.model.*
+import kotlinx.coroutines.launch
 import org.json.*
 
 /** 浮层只提交用户控制，不包含规划或系统调用。 */
@@ -51,6 +52,8 @@ internal fun ScreenTaskPage(runtime: ExecutionRuntime, active: Boolean, onBack: 
     var events by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var selectedRun by rememberSaveable { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var accessFailed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(active, experiences, selectedRun, page) {
         if (active) {
             suspend fun refresh() {
@@ -79,15 +82,35 @@ internal fun ScreenTaskPage(runtime: ExecutionRuntime, active: Boolean, onBack: 
             }
         }
     }
-    val parsedRecords by produceState<List<ScreenRecordRow>>(emptyList(), records) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { records.entries.map { ScreenRecordRow(it.key, JSONObject(it.value)) } }
-    }
-    val visibleSteps by produceState<List<JSONObject>>(emptyList(), parsedRecords, events, selectedRun, experiences) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            if(experiences) parsedRecords.firstOrNull { it.id == selectedRun }?.value?.optJSONArray("steps")?.let { array -> (0 until array.length()).map { array.getJSONObject(it) } }.orEmpty()
-            else events.toSortedMap(compareByDescending { it }).values.map(::JSONObject)
+    val parsedRecords by
+        produceState<List<ScreenRecordRow>>(emptyList(), records) {
+            value =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    records.entries.map { ScreenRecordRow(it.key, JSONObject(it.value)) }
+                }
         }
-    }
+    val visibleSteps by
+        produceState<List<JSONObject>>(
+            emptyList(),
+            parsedRecords,
+            events,
+            selectedRun,
+            experiences,
+        ) {
+            value =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    if (experiences)
+                        parsedRecords
+                            .firstOrNull { it.id == selectedRun }
+                            ?.value
+                            ?.optJSONArray("steps")
+                            ?.let { array ->
+                                (0 until array.length()).map { array.getJSONObject(it) }
+                            }
+                            .orEmpty()
+                    else events.toSortedMap(compareByDescending { it }).values.map(::JSONObject)
+                }
+        }
     BexPanel(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             BexHeader(
@@ -134,6 +157,34 @@ internal fun ScreenTaskPage(runtime: ExecutionRuntime, active: Boolean, onBack: 
                         color = BexTheme.colors.muted,
                     )
                 }
+                item(key = "accessibility-settings") {
+                    BexButton({
+                        scope.launch {
+                            try {
+                                runtime.screen.enableAccessibility()
+                                accessFailed = false
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                accessFailed = true
+                                ExecutionLog.record(
+                                    stage = "screen-access-settings",
+                                    outcome = "FAILED",
+                                    error = e,
+                                )
+                            }
+                        }
+                    }) {
+                        BexText(stringResource(R.string.screen_access_settings))
+                    }
+                }
+                if (accessFailed)
+                    item(key = "accessibility-error") {
+                        BexText(
+                            stringResource(R.string.screen_access_settings_failed),
+                            color = BexTheme.colors.error,
+                        )
+                    }
                 task?.let { current ->
                     item(key = "current") {
                         Column(verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
@@ -247,93 +298,84 @@ internal fun ScreenTaskPage(runtime: ExecutionRuntime, active: Boolean, onBack: 
                         )
                     }
                 parsedRecords.forEach { entry ->
-                        val record = entry.value
-                        item(key = "record:" + entry.id, contentType = "screen-record") {
-                            Column(verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-                                BexButton({
-                                    selectedRun = if (selectedRun == entry.id) null else entry.id
-                                }) {
-                                    BexText(
-                                        record.optString("goal"),
-                                        Modifier.weight(1f),
-                                        maxLines = 2,
+                    val record = entry.value
+                    item(key = "record:" + entry.id, contentType = "screen-record") {
+                        Column(verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
+                            BexButton({
+                                selectedRun = if (selectedRun == entry.id) null else entry.id
+                            }) {
+                                BexText(record.optString("goal"), Modifier.weight(1f), maxLines = 2)
+                            }
+                            BexText(
+                                stringResource(
+                                    screenPhase(
+                                        runCatching {
+                                                ScreenTaskPhase.valueOf(record.optString("phase"))
+                                            }
+                                            .getOrDefault(ScreenTaskPhase.INTERRUPTED)
                                     )
-                                }
+                                ) +
+                                    " · " +
+                                    java.time.Instant.ofEpochMilli(record.optLong("started_at"))
+                                        .atZone(java.time.ZoneId.systemDefault())
+                                        .toLocalDateTime()
+                                        .toString(),
+                                style = BexTheme.caption,
+                                color = BexTheme.colors.muted,
+                            )
+                            if (experiences) {
                                 BexText(
                                     stringResource(
-                                        screenPhase(
-                                            runCatching {
-                                                    ScreenTaskPhase.valueOf(
-                                                        record.optString("phase")
-                                                    )
-                                                }
-                                                .getOrDefault(ScreenTaskPhase.INTERRUPTED)
+                                        if (
+                                            record.optString("stage") ==
+                                                "REUSABLE_WITH_VERIFICATION"
                                         )
-                                    ) +
-                                        " · " +
-                                        java.time.Instant.ofEpochMilli(record.optLong("started_at"))
-                                            .atZone(java.time.ZoneId.systemDefault())
-                                            .toLocalDateTime()
-                                            .toString(),
+                                            R.string.screen_experience_confirmed
+                                        else R.string.screen_experience_candidate
+                                    ),
                                     style = BexTheme.caption,
                                     color = BexTheme.colors.muted,
                                 )
-                                if (experiences) {
-                                    BexText(
-                                        stringResource(
-                                            if (
-                                                record.optString("stage") ==
-                                                    "REUSABLE_WITH_VERIFICATION"
-                                            )
-                                                R.string.screen_experience_confirmed
-                                            else R.string.screen_experience_candidate
-                                        ),
-                                        style = BexTheme.caption,
-                                        color = BexTheme.colors.muted,
-                                    )
-                                    BexText(
-                                        stringResource(
-                                            R.string.screen_experience_feedback,
-                                            record.optInt("successes"),
-                                            record.optInt("failures"),
-                                        ),
-                                        style = BexTheme.caption,
-                                    )
-                                    if (record.optBoolean("steps_truncated"))
-                                        BexText(
-                                            stringResource(R.string.screen_experience_truncated),
-                                            style = BexTheme.caption,
-                                            color = BexTheme.colors.error,
-                                        )
-                                }
-                                if (
-                                    selectedRun == entry.id &&
-                                        (experiences || task?.id != entry.id)
+                                BexText(
+                                    stringResource(
+                                        R.string.screen_experience_feedback,
+                                        record.optInt("successes"),
+                                        record.optInt("failures"),
+                                    ),
+                                    style = BexTheme.caption,
                                 )
-                                    BexButton({
-                                        if (experiences) runtime.deleteScreenExperience(entry.id)
-                                        else runtime.deleteScreenRun(entry.id)
-                                        selectedRun = null
-                                    }) {
-                                        BexText(
-                                            stringResource(R.string.delete),
-                                            color = BexTheme.colors.error,
-                                        )
-                                    }
+                                if (record.optBoolean("steps_truncated"))
+                                    BexText(
+                                        stringResource(R.string.screen_experience_truncated),
+                                        style = BexTheme.caption,
+                                        color = BexTheme.colors.error,
+                                    )
                             }
-                        }
-                        if (selectedRun == entry.id) {
-                            val steps = visibleSteps
-                            items(
-                                steps.size,
-                                key = { entry.id + ":step:" + it },
-                                contentType = { "screen-step" },
-                            ) { index ->
-                                val step = steps[index]
-                                ScreenStep(index + 1, step)
-                            }
+                            if (selectedRun == entry.id && (experiences || task?.id != entry.id))
+                                BexButton({
+                                    if (experiences) runtime.deleteScreenExperience(entry.id)
+                                    else runtime.deleteScreenRun(entry.id)
+                                    selectedRun = null
+                                }) {
+                                    BexText(
+                                        stringResource(R.string.delete),
+                                        color = BexTheme.colors.error,
+                                    )
+                                }
                         }
                     }
+                    if (selectedRun == entry.id) {
+                        val steps = visibleSteps
+                        items(
+                            steps.size,
+                            key = { entry.id + ":step:" + it },
+                            contentType = { "screen-step" },
+                        ) { index ->
+                            val step = steps[index]
+                            ScreenStep(index + 1, step)
+                        }
+                    }
+                }
             }
         }
     }

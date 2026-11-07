@@ -461,7 +461,7 @@ TaskCoordinator 负责持久状态和取消竞态，BackgroundTaskApi 只负责�
 
 #### 屏幕观察、自由操作与经验
 
-屏幕能力入口位于 layer04_agent_tools/capabilities/screen/，各操作独立文件注册，src/ScreenTool 只复用参数、启停和异常边界。layer06_common 的 ScreenActions/ScreenPlatform 分离任务协调与原生实现；layer01_execution/ScreenCoordinator 管理设备租约、会话及轮次归属、暂停恢复与用户核实；layer01_execution/screen/ScreenAuditTrail 与 ScreenExperienceStore 分别负责审计和经验的保存、检索、兼容性与反馈。layer05_androidapi/screen/ 下 ScreenAccessibilityService 负责服务事件，ScreenApi 负责节点、动作和快照校验，先验证包名再遍历内容，ScreenScreenshotApi 独立管理 Android 11+ 截图回调与硬件缓冲，ShizukuInputApi/ScreenInputService 只实现固定坐标输入和返回，不提供任意命令字符串、Shell 或自动后端重放。普通 Shell 仍只经 CommandLine 注册入口执行。
+侧边栏“屏幕操作”页提供“设置无障碍权限”入口，系统服务名称为“BEX 屏幕操作”，需用户手动授权。屏幕能力入口位于 layer04_agent_tools/capabilities/screen/，各操作独立文件注册，src/ScreenTool 只复用参数、启停和异常边界。layer06_common 的 ScreenActions/ScreenPlatform 分离任务协调与原生实现；layer01_execution/ScreenCoordinator 管理设备租约、会话及轮次归属、暂停恢复与用户核实；layer01_execution/screen/ScreenAuditTrail 与 ScreenExperienceStore 分别负责审计和经验的保存、检索、兼容性与反馈。layer05_androidapi/screen/ 下 ScreenAccessibilityService 负责服务事件，ScreenApi 负责节点、动作和快照校验，先验证包名再遍历内容，ScreenScreenshotApi 独立管理 Android 11+ 截图回调与硬件缓冲，ShizukuInputApi/ScreenInputService 只实现固定坐标输入和返回，不提供任意命令字符串、Shell 或自动后端重放。普通 Shell 仍只经 CommandLine 注册入口执行。
 
 get_device_capabilities、enable_screen_access、authorize_shizuku 提供真实状态与授权入口；begin_screen_task 显式声明目标应用包名集合和不包含输入原文的任务摘要，跨应用遇到新的选择器时可经 extend_screen_scope 批准扩展范围，不能悄悄更改任务目标。observe_screen 返回有界节点、快照ID、版本和界面指纹；click_screen_node、long_click_screen_node、set_screen_text、scroll_screen_node、tap_screen、swipe_screen、screen_back 必须引用当前观察。页面变化或一次动作后旧观察失效；控件按路径重新定位并核对标识和边界。节点树最多300节点、18层，返回截断状态；编辑框正文和密码节点内容不返回。任务只允许授权包名范围，BEX自身、授权与安装确认窗口不能通过这些工具自动操作。
 

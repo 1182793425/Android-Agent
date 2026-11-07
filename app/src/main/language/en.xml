@@ -383,6 +383,9 @@
     <string name="approval_reviewer_label">Review connection (automatic review only)</string>
     <string name="reply_interrupted">Interrupted — the received portion has been saved</string>
     <string name="screen_access_title">Screen operation</string>
+    <string name="screen_access_service_label">BEX screen operation</string>
+    <string name="screen_access_settings">Accessibility settings</string>
+    <string name="screen_access_settings_failed">Could not open accessibility settings. Search device settings for Accessibility, then find BEX screen operation.</string>
     <string name="screen_enable_hint">Enable BEX accessibility manually. Observation and actions remain within the approved task. Hold volume down or use floating Stop.</string>
     <string name="screen_controls_hint">One task owns the screen. Take over or stop at any time. Accepted actions do not prove completion.</string>
     <string name="screen_takeover">Take over / demonstrate</string>

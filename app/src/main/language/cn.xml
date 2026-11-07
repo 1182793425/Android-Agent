@@ -383,6 +383,9 @@
     <string name="approval_reviewer_label">审查连接（仅用于帮我批准）</string>
     <string name="reply_interrupted">本轮已中断，以上为已保存的部分内容</string>
     <string name="screen_access_title">屏幕操作</string>
+    <string name="screen_access_service_label">BEX 屏幕操作</string>
+    <string name="screen_access_settings">设置无障碍权限</string>
+    <string name="screen_access_settings_failed">无法打开无障碍设置，请在手机设置中搜索“无障碍”，查找“BEX 屏幕操作”。</string>
     <string name="screen_enable_hint">请手动启用 BEX 无障碍服务。仅在已批准的任务范围内观察和操作；长按音量下键或使用浮层停止。</string>
     <string name="screen_controls_hint">屏幕由一个任务独占。可随时接管或停止；动作受理不等于结果已确认。</string>
     <string name="screen_takeover">接管 / 示范</string>
