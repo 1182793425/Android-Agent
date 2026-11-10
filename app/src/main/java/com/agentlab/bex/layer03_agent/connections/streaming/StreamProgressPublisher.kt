@@ -22,7 +22,9 @@ internal class StreamProgressPublisher(private val sink: ((AiProgress) -> Unit)?
         val now = System.nanoTime()
         if (!force && now - previous < 16_000_000) return
         previous = now
-        val visible = ProtocolTextGuard.visible(text(), complete = force)
+        // 异常正文暂不刷到界面，但继续收齐响应，在请求完成后交给Loop做文字纠错。
+        val visible = try { ProtocolTextGuard.visible(text(), complete = force) }
+        catch (e: AiException) { if (e.failure == ChatFailure.PROTOCOL_OUTPUT) return else throw e }
         var remaining = visible.length
         val output = parts.map { (kind, value) ->
             val content = if (kind == TraceKind.TEXT) value.toString().take(remaining).also { remaining -= it.length } else value.toString()

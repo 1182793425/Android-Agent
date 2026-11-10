@@ -13,12 +13,14 @@ class ScreenAccessibilityService : AccessibilityService() {
 
         @Volatile var emergencyStop: (() -> Unit)? = null
         val epoch = AtomicLong()
+        val windowEpoch = AtomicLong()
         @Volatile var observer: ((String, String, String) -> Unit)? = null
     }
 
     override fun onServiceConnected() {
         active = this
         epoch.incrementAndGet()
+        windowEpoch.incrementAndGet()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -33,6 +35,7 @@ class ScreenAccessibilityService : AccessibilityService() {
                 }
                 .getOrNull()
         if (event.packageName?.toString() == inputMethod) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowEpoch.incrementAndGet()
         if (
             event.eventType in
                 setOf(
@@ -102,6 +105,7 @@ class ScreenAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         epoch.incrementAndGet()
+        windowEpoch.incrementAndGet()
         emergencyStop?.invoke()
     }
 
@@ -109,6 +113,7 @@ class ScreenAccessibilityService : AccessibilityService() {
         emergencyStop?.invoke()
         if (active === this) active = null
         epoch.incrementAndGet()
+        windowEpoch.incrementAndGet()
         super.onDestroy()
     }
 }

@@ -44,7 +44,7 @@ abstract class JsonProtocolConnection : AiConnection {
                             413 -> ChatFailure.CONTEXT_LIMIT
                             400, 404, 405, 422 -> ChatFailure.REQUEST_REJECTED
                             else -> ChatFailure.NETWORK
-                        })
+                        }, httpStatus = response.status)
                         JSONObject(response.body)
                     } catch (e: IOException) { throw AiException(ChatFailure.NETWORK)
                     } catch (e: org.json.JSONException) { throw AiException(ChatFailure.RESPONSE) }

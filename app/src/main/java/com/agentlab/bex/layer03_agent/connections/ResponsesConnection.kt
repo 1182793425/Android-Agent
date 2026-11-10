@@ -68,6 +68,6 @@ class ResponsesConnection : JsonProtocolConnection() {
             throw AiException(ChatFailure.RESPONSE)
         ProtocolTextGuard.validate(text.toString())
         return AiReply(text.toString(), profile.providerId, json.optString("model", profile.model), calls,
-            reasoning.toString().takeIf { it.isNotBlank() }, output.toString())
+            reasoning.toString().takeIf { it.isNotBlank() }, output.toString(), cacheUsage = CacheUsageDecoder.read(json, protocol))
     }
 }

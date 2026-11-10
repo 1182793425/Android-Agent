@@ -20,6 +20,9 @@ class CaptureScreen(private val api: ScreenActions) :
         context.recordVisionFrame(frame)
         return JSONObject()
             .put("status", "IMAGE_ATTACHED_TO_NEXT_REQUEST")
+            .put("observation_method", "SCREENSHOT_IMAGE")
+            .put("observation", args.getString("observation"))
+            .put("image_description", frame.description)
             .put("verified", false)
             .toString()
     }

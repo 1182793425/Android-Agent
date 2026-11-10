@@ -25,10 +25,14 @@ class ExecutionRuntime(
         private set
     fun bindScreen(value: ScreenCoordinator) { screen = value }
     fun stopScreenOwner(conversation: String, turn: String) {
-        if(liveConversations[conversation]?.value?.executionStatus?.messageId == turn) stopConversation(conversation)
+        if(liveConversations[conversation]?.value?.executionStatus?.messageId == turn) replyJobs[conversation]?.cancel()
         scope.launch { try { if(turn.isNotBlank()) { val record = agentRecords?.get("tasks", turn)?.let { org.json.JSONObject(it) }; if(record?.optString("status") in setOf("QUEUED", "RUNNING")) persistentTasks?.cancel(conversation, turn) } } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(conversation, turn, "screen-stop", "FAILED", e) } }
     }
-    fun stopConversation(id: String) { replyJobs[id]?.cancel() }
+    fun stopConversation(id: String) {
+        val turn = liveConversations[id]?.value?.executionStatus?.messageId
+        if (::screen.isInitialized && turn != null) screen.abortTurn(id, turn)
+        replyJobs[id]?.cancel()
+    }
     fun resumeScreen() { scope.launch {
         try {
             val pendingTask = screen.state.value ?: return@launch
@@ -744,11 +748,13 @@ class ExecutionRuntime(
                 }
                 ExecutionLog.record(chat.id, messageId, "turn", "COMPLETED")
             } catch (e: CancellationException) {
+                if (::screen.isInitialized) screen.abortTurn(chat.id, messageId)
                 ExecutionLog.record(chat.id, messageId, "turn", "CANCELLED", e)
                 mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
                     ConversationPhase.CANCELLED, latest.get()?.tools.orEmpty()))
                 throw e
             } catch (e: Exception) {
+                if (::screen.isInitialized) screen.abortTurn(chat.id, messageId)
                 ExecutionLog.record(chat.id, messageId, "turn", "FAILED", e)
                 mutableLive.value = ChatLiveSnapshot(ConversationExecutionStatus(chat.id, messageId,
                     ConversationPhase.FAILED, latest.get()?.tools.orEmpty()))
@@ -779,7 +785,7 @@ class ExecutionRuntime(
     /** 取消当前轮关闭连接，并保存已收到的公开内容，标记中断供重试。 */
     fun stopReply() {
         val id = mutable.value.activeId ?: return
-        replyJobs[id]?.cancel()
+        stopConversation(id)
         val mutableLive = liveConversations[id] ?: return
         val current = mutableLive.value.executionStatus ?: return
         mutableLive.value = ChatLiveSnapshot(current.copy(phase = ConversationPhase.CANCELLED,

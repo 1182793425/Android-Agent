@@ -27,12 +27,12 @@ object ProtocolTextGuard {
                 continue
             }
             if (quote == '\u0000' && char == '<') {
-                if (marker.matchAt(text, index) != null) throw AiException(ChatFailure.PROTOCOL_OUTPUT)
+                if (marker.matchAt(text, index) != null) throw AiException(ChatFailure.PROTOCOL_OUTPUT, protocolText = text.take(16_000))
                 if (text.length - index <= 14) {
                     val tail = text.substring(index)
                     if (prefixes.any { it.startsWith(tail, ignoreCase = true) }) {
                         if (!complete) return text.substring(0, index)
-                        if (tail.length >= 3) throw AiException(ChatFailure.PROTOCOL_OUTPUT)
+                        if (tail.length >= 3) throw AiException(ChatFailure.PROTOCOL_OUTPUT, protocolText = text.take(16_000))
                     }
                 }
             }

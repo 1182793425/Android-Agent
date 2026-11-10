@@ -1,7 +1,9 @@
 package com.agentlab.bex.layer06_common.model
 
 /** 图片只用于当前请求，不进入聊天数据库、日志和经验记录。 */
-data class VisionFrame(val mime: String, val base64: String, val description: String) {
+data class VisionFrame(val mime: String, val base64: String, val description: String,
+    val sourceCallId: String? = null, val originX: Int = 0, val originY: Int = 0,
+    val sourceWidth: Int = 0, val sourceHeight: Int = 0) {
     init {
         require(
             mime in setOf("image/jpeg", "image/png") &&

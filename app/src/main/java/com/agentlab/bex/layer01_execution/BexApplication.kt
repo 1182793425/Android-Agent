@@ -151,6 +151,11 @@ class BexApplication : Application() {
             }),
         )
         val gateway = AgentGateway(listOf(ChatCompletionsConnection(), ResponsesConnection(), MessagesConnection()), capabilities, CapabilityCatalog::create)
+        gateway.protocolFallbackMessage = { language ->
+            val config = android.content.res.Configuration(resources.configuration)
+            config.setLocale(java.util.Locale.forLanguageTag(language.tag))
+            createConfigurationContext(config).getString(com.agentlab.bex.R.string.protocol_recovery_exhausted)
+        }
         runtime = ExecutionRuntime(
             gateway,
             ChatStorage(this),
@@ -165,6 +170,14 @@ class BexApplication : Application() {
         }) { conversation -> runtime.state.value.let { it.settings.forConversation(requireNotNull(it.conversations.firstOrNull { chat -> chat.id == conversation }) { "CONVERSATION_NOT_FOUND" }) } }
         tasks.onTurnSettled = screen::settle
         runtime.bindScreen(screen)
+        fun screenStrings(): android.content.Context {
+            val config = android.content.res.Configuration(resources.configuration)
+            config.setLocale(java.util.Locale.forLanguageTag(runtime.state.value.settings.language.tag))
+            return createConfigurationContext(config)
+        }
+        screen.unreadableWaitReason = { screenStrings().getString(com.agentlab.bex.R.string.screen_wait_unreadable_reason) }
+        screen.takeoverMessage = { reason -> screenStrings().getString(com.agentlab.bex.R.string.screen_takeover_outcome, reason) }
+        screen.onReturnToApp = { task -> appLauncher.returnToBex(task.packages) }
         screen.onStop = { conversation, turn -> tasks.interruptRunning(turn); runtime.stopScreenOwner(conversation, turn) }
         val overlayController = ScreenOverlayController(runtime)
         runtime.approvalOverlay = overlayController::approval

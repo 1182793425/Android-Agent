@@ -29,6 +29,8 @@ class GetCurrentLocation(private val api: LocationActions) : FunctionCallTool {
             )
             ToolInvocation(call, context).validate(definition)
             context.reportProgress(ToolProgress(ToolProgressStep.VALIDATING))
+            context.reportProgress(ToolProgress(ToolProgressStep.EXECUTING))
+            context.ensureActive()
             api.current()
         } catch (e: Throwable) {
             ToolFailure.rethrowFatal(e)

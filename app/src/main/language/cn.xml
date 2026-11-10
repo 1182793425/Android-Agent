@@ -386,7 +386,7 @@
     <string name="screen_access_service_label">BEX 屏幕操作</string>
     <string name="screen_access_settings">设置无障碍权限</string>
     <string name="screen_access_settings_failed">无法打开无障碍设置，请在手机设置中搜索“无障碍”，查找“BEX 屏幕操作”。</string>
-    <string name="screen_enable_hint">请手动启用 BEX 无障碍服务。仅在已批准的任务范围内观察和操作；长按音量下键或使用浮层停止。</string>
+    <string name="screen_enable_hint">请在系统设置中确认“BEX 屏幕操作”已启用；若已开启但未连接，请尝试关闭后重新开启。返回 BEX 后检查连接状态。长按音量下键或使用通知、任务页停止。</string>
     <string name="screen_controls_hint">屏幕由一个任务独占。可随时接管或停止；动作受理不等于结果已确认。</string>
     <string name="screen_takeover">接管 / 示范</string>
     <string name="screen_runs">任务与步骤</string>
@@ -426,8 +426,8 @@
     <string name="screen_enable">开启无障碍</string>
     <string name="screen_shizuku">授权 Shizuku</string>
     <string name="screen_begin">开始屏幕任务</string>
-    <string name="screen_observe">观察界面</string>
-    <string name="screen_capture">截取屏幕</string>
+    <string name="screen_observe">查看屏幕 · 无障碍树</string>
+    <string name="screen_capture">查看屏幕 · 截图图片</string>
     <string name="screen_finish">提交结果核实</string>
     <string name="screen_find_experience">查找操作经验</string>
     <string name="screen_use_experience">参考匹配经验</string>
@@ -450,4 +450,16 @@
     <string name="context_read_history">读取本轮归档内容</string>
     <string name="details_context_view">对模型的上下文视图</string>
     <string name="details_context_projection">此处保留完整工具记录；模型请求中的过期界面已用可引用摘要替换，用户消息未裁剪。</string>
+    <string name="cache_hit_summary">本轮缓存命中率：%1$s · 当前对话累计：%2$s</string>
+    <string name="cache_hit_unavailable">未提供</string>
+    <string name="cache_hit_partial">%1$s（部分数据）</string>
+    <string name="error_response_timeout">模型服务长时间没有有效输出，或单次请求已超时。已停止本轮生成，可点击重试。</string>
+    <string name="screen_review_tree">查看方式：无障碍节点树（未使用截图）</string>
+    <string name="screen_review_image">查看方式：截图图片输入</string>
+    <string name="screen_review_image_unavailable">截图尚未提交，或已从内存释放；截图不写入历史数据库。</string>
+    <string name="screen_review_reply">模型实际回复与工具动作</string>
+    <string name="screen_review_reply_pending">模型尚未返回完整回复</string>
+    <string name="screen_wait_unreadable_reason">连续等待后界面仍无可读控件，需要你核对当前页面</string>
+    <string name="screen_takeover_outcome">需要你接管：%1$s。当前操作结果尚未确认，请手动处理后返回 BEX 继续；不要重复已提交的操作。</string>
+    <string name="protocol_recovery_exhausted">模型修正后仍返回无法解析的调用格式，这些异常调用没有执行。此前工具结果已保留，最终结果尚未确认；请核对当前界面后再继续，避免重复提交。</string>
 </resources>

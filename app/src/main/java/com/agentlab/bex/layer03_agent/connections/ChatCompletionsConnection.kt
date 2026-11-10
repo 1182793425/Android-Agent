@@ -49,7 +49,7 @@ class ChatCompletionsConnection : AiConnection {
                     413 -> ChatFailure.CONTEXT_LIMIT
                     400, 404, 405, 422 -> ChatFailure.REQUEST_REJECTED
                     else -> ChatFailure.NETWORK
-                })
+                }, httpStatus = status)
             }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader -> JSONObject(reader.readText()) }
         } catch (e: IOException) { throw AiException(ChatFailure.NETWORK)
@@ -127,7 +127,8 @@ class ChatCompletionsConnection : AiConnection {
         if (text.isBlank() && toolCalls.isEmpty()) throw AiException(ChatFailure.RESPONSE)
         ProtocolTextGuard.validate(text)
         return AiReply(text, profile.providerId, json.optString("model", profile.model), toolCalls,
-            message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" })
+            message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" },
+            cacheUsage = CacheUsageDecoder.read(json, protocol))
     }
     suspend fun models(profile: ModelProfile): List<RemoteModel> {
         val items = httpRequest(profile, "/models").getJSONArray("data")

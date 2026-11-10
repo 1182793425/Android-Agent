@@ -15,12 +15,16 @@ import kotlin.coroutines.EmptyCoroutineContext
 internal object StreamingRequest {
     suspend fun execute(profile: ModelProfile, path: String, body: JSONObject, progress: ((AiProgress) -> Unit)?): JSONObject {
         if (!ConnectionValidation.valid(profile, requireModel = true)) throw AiException(ChatFailure.CONFIGURATION)
+        if (profile.protocol == ConversationProtocol.OPENAI_CHAT_COMPLETIONS)
+            body.put("stream_options", JSONObject().put("include_usage", true))
         val decoder = when (profile.protocol) {
             ConversationProtocol.OPENAI_CHAT_COMPLETIONS -> ChatCompletionStream(profile.model, progress)
             ConversationProtocol.OPENAI_RESPONSES -> ResponsesStream(progress)
             ConversationProtocol.ANTHROPIC_MESSAGES -> MessagesStream(progress)
         }
-        return suspendCancellableCoroutine { continuation ->
+        val identity = currentCoroutineContext()[DeviceCallIdentity]
+        return StreamRequestDeadline.run { onActivity ->
+        suspendCancellableCoroutine { continuation ->
             val registered = AtomicReference<AutoCloseable?>()
             continuation.invokeOnCancellation { runCatching { registered.get()?.close() } }
             Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable {
@@ -41,9 +45,12 @@ internal object StreamingRequest {
                                 resource
                             }, checkActive = ::checkActive, readTimeoutMillis = 90_000, readBody = { connection ->
                                 checkActive()
+                                ExecutionLog.record(identity?.conversation, identity?.turn,
+                                    "stream:${profile.protocol}", "HTTP_CONNECTED")
                                 progress?.invoke(AiProgress("", connected = true))
                                 SseReader.read(connection.inputStream, ::checkActive) { data ->
                                     checkActive()
+                                    if (StreamActivity.meaningful(data, profile.protocol)) onActivity()
                                     decoder.accept(data)
                                 }
                                 ""
@@ -54,13 +61,15 @@ internal object StreamingRequest {
                             413 -> ChatFailure.CONTEXT_LIMIT
                             400, 404, 405, 422 -> ChatFailure.REQUEST_REJECTED
                             else -> ChatFailure.NETWORK
-                        })
+                        }, httpStatus = response.status)
                         checkActive()
                         decoder.finish()
+                    } catch (e: java.net.SocketTimeoutException) { throw AiException(ChatFailure.RESPONSE_TIMEOUT)
                     } catch (e: IOException) { throw AiException(ChatFailure.NETWORK)
                     } catch (e: org.json.JSONException) { throw AiException(ChatFailure.RESPONSE) }
                 })
             })
+        }
         }
     }
 }

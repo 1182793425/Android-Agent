@@ -84,6 +84,10 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         item.getString("id"), ChatRole.valueOf(item.getString("role")), item.getString("text"),
         item.optString("provider").takeIf { it.isNotEmpty() }, item.optString("model").takeIf { it.isNotEmpty() },
         delivery = runCatching { MessageDelivery.valueOf(item.optString("delivery", "COMPLETE")) }.getOrDefault(MessageDelivery.COMPLETE).let { if (it == MessageDelivery.STREAMING) MessageDelivery.INTERRUPTED else it },
+        cacheUsage = item.optJSONObject("cacheUsage")?.let {
+            CacheUsage(it.optLong("inputTokens").coerceAtLeast(0), it.optLong("cachedTokens").coerceAtLeast(0),
+                it.optInt("reportedRequests").coerceAtLeast(0), it.optInt("missingRequests").coerceAtLeast(0))
+        } ?: CacheUsage(),
         contextReplacements = item.optInt("contextReplacements", 0).coerceAtLeast(0),
         createdAt = item.optLong("createdAt", 0L), webEvidence = ChatEvidenceJson.readWeb(item.optJSONArray("webEvidence")),
         toolExchanges = ChatEvidenceJson.readTrace(item.optJSONArray("toolExchanges")),
@@ -95,6 +99,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         durationMs = if (item.has("durationMs") && !item.isNull("durationMs")) item.optLong("durationMs").coerceAtLeast(0) else null,
     )
     private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
+        .put("cacheUsage", JSONObject().put("inputTokens", message.cacheUsage.inputTokens)
+            .put("cachedTokens", message.cacheUsage.cachedTokens).put("reportedRequests", message.cacheUsage.reportedRequests)
+            .put("missingRequests", message.cacheUsage.missingRequests))
         .put("contextReplacements", message.contextReplacements).put("delivery", message.delivery.name).put("createdAt", message.createdAt).put("text", message.text).put("provider", message.provider ?: "").put("model", message.model ?: "")
         .put("webEvidence", ChatEvidenceJson.writeWeb(message.webEvidence)).put("toolExchanges", ChatEvidenceJson.writeTrace(message.toolExchanges))
         .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")

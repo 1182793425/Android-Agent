@@ -156,6 +156,7 @@ internal fun failureText(failure: ChatFailure): Int = when (failure) {
     ChatFailure.REQUEST_REJECTED -> R.string.error_request_rejected
     ChatFailure.WEB_UNAVAILABLE -> R.string.error_web_unavailable
     ChatFailure.NETWORK -> R.string.error_network
+    ChatFailure.RESPONSE_TIMEOUT -> R.string.error_response_timeout
     ChatFailure.RESPONSE -> R.string.error_response
     ChatFailure.PROTOCOL_OUTPUT -> R.string.error_protocol_output
     ChatFailure.STORAGE -> R.string.error_storage

@@ -126,6 +126,15 @@ interface AgentTool {
     /** 使用统一调用参数执行操作，返回模型可读取的字符串。 */
     suspend fun execute(call: ToolCall, context: ToolContext): String
 
+    /** 能力可为明确未执行的失败声明一次改用其他策略的机会；注册表统一限制次数。 */
+    fun allowsFailureRecovery(call: ToolCall, result: String): Boolean = false
+
+    /** 本轮策略切换后调整可用操作；仅开发者能力可声明，不由远端结果自行决定。 */
+    fun operationAvailabilityAfterResult(call: ToolCall, result: String): Map<String, Boolean> = emptyMap()
+
+    /** 明确需要交还用户时，可提供已确定的结束文案；默认仍由模型继续处理。 */
+    fun terminalMessage(call: ToolCall, result: String): String? = null
+
     /** 单次调用的总时限，包含执行等待；具体能力可按校验后的参数覆盖。 */
     fun timeoutMillis(call: ToolCall): Long = 30_000L
 

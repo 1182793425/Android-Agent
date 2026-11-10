@@ -14,34 +14,7 @@ import com.agentlab.bex.layer06_common.model.*
 import kotlinx.coroutines.launch
 import org.json.*
 
-/** 浮层只提交用户控制，不包含规划或系统调用。 */
-@Composable
-internal fun ScreenFloatingControls(runtime: ExecutionRuntime) {
-    val task by runtime.screen.state.collectAsState()
-    if (task == null) return
-    BexPanel(shape = BexShapes.panel, color = BexTheme.colors.panel) {
-        Row(
-            Modifier.padding(BexStyle.xs),
-            horizontalArrangement = Arrangement.spacedBy(BexStyle.xs),
-        ) {
-            BexToolButton(
-                { runtime.screen.pause() },
-                description = stringResource(R.string.screen_takeover),
-                compact = true,
-            ) {
-                BexIcon(R.drawable.ic_retry, null)
-            }
-            BexToolButton(
-                { runtime.screen.stop() },
-                description = stringResource(R.string.chat_stop),
-                compact = true,
-            ) {
-                BexIcon(R.drawable.ic_stop, null, tint = BexTheme.colors.error)
-            }
-        }
-    }
-}
-
+/** 屏幕任务管理与用户结果反馈。 */
 @Composable
 internal fun ScreenTaskPage(runtime: ExecutionRuntime, active: Boolean, onBack: () -> Unit) {
     val task by runtime.screen.state.collectAsState()

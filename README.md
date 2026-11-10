@@ -372,9 +372,9 @@ Markdown 支持常用段落、标题、列表、引用、代码、简单表格�
 
 历史详情页的“对话 / 日志”标签各占一半宽度，下方集中显示可点击复制的会话 ID。详情按最新消息在前展示，每条消息内展示对应工具参数/结果；主聊天保持正序，重复系统提示去重，技术内容默认折叠；日志仅展示当前会话事件，以时间、轮次、阶段和状态定位调用链，展开查看完整阶段标识与异常位置，不在每条内容重复会话 ID。
 
-`layer03_agent/prompt/AgentPromptBuilder.kt` 将稳定规则与本轮模型、日期和时区分开，不在前缀写每秒变化的精确时间戳。只按任务做必要的有界检查，不假设 Root、ADB、GUI 或浏览器登录状态。
+`layer03_agent/prompt/AgentPromptBuilder.kt` 将稳定规则与本轮模型、日期和时区分开，不在前缀写每秒变化的精确时间戳。只按任务做必要的有界检查，不假设 Root、ADB、GUI 或浏览器登录状态。问候、闲聊和无需操作的解释请求直接作答，不触发设备检查；历史未完成任务不能自动当作本轮继续执行的授权。
 
-手机 Agent 优先完成任务，默认结果优先、一至三句。界面负责进度，模型说明实际结果；部分完成、失败和未核实项必须明确，用户要求完整内容时不机械截断。前置提示不额外发起独立模型请求。
+手机 Agent 优先完成任务，默认结果优先、一至三句。界面负责进度，模型说明实际结果；部分完成、失败和未核实项必须明确，用户要求完整内容时不机械截断。前置提示不额外发起独立模型请求。接口把私有工具标记写进正文时，不直接终止整轮：流式阶段暂不展示标记，收齐响应后把最多16000字符的脱敏原文片段作为不可信文字反馈给同一协议、同一模型，保留已执行工具结果和本轮图片，最多额外一次格式修正请求（可能计费），不自动重放动作或执行异常标记。修正仍失败则返回明确的未完成说明并保留记录，不把之前动作误报为未执行；网络、取消与其他错误不借此自动重试。
 
 渲染与提示设计参考了本机 Eta 的 `ChatMessageItem`、`StreamingMarkdownState`、`AgentToolActivity` 和 `AgentPromptBuilder`；在 BEX 中独立实现，未复制应用源码或引入其 UI 框架。
 
@@ -384,7 +384,7 @@ Markdown 支持常用段落、标题、列表、引用、代码、简单表格�
 
 `chat/ConversationDetails.kt` 提供“对话 / 日志”标签页，分别保存滚动位置。对话页后台拆分显示已保存的消息、当轮系统提示、公开思考和工具参数/结果，并遮蔽当前配置中的密钥。旧记录可能没有系统提示；流式公开正文和规范工具状态定期保存；进程恢复后未完成消息标记为中断，不保存原始协议续接。`chat/ReplyActions.kt` 承载完成回复下方的操作插槽，复制本轮全部公开文本，排除思考和工具输出。未完成的最后一条用户气泡左侧显示红色重发图标，新消息发出后旧入口消失。
 
-MainActivity 通过 `GlobalLogging.initialize` 安装进程级日志并保留系统异常处理链；`ExecutionLog` 关联 conversationId、turnId、模型轮次和工具调用 ID，记录开始、结束、取消、异常类型与代码位置。`ExecutionLogStorage` 在后台串行保存最近1000条事件，页面同时展示当前会话和全局事件；未捕获异常尽力同步保存。日志不记录认证头、参数、正文或异常原始 message；磁盘故障或进程被系统直接终止时不保证最后事件落盘，也不保证存在重构前的历史日志。
+MainActivity 通过 `GlobalLogging.initialize` 安装进程级日志并保留系统异常处理链；`ExecutionLog` 关联 conversationId、turnId、模型轮次和工具调用 ID，记录开始、结束、取消、异常类型与代码位置；模型HTTP失败额外记录固定ChatFailure分类和数字状态码，不记录服务错误正文，避免把定位工具成功后的模型请求失败误判为定位失败。`ExecutionLogStorage` 在后台串行保存最近1000条事件，页面同时展示当前会话和全局事件；未捕获异常尽力同步保存。日志不记录认证头、参数、正文或异常原始 message；磁盘故障或进程被系统直接终止时不保证最后事件落盘，也不保证存在重构前的历史日志。
 
 ### 数据保存
 
@@ -449,7 +449,7 @@ PDF、OCR、文件外发分别经 PdfTextActions/PdfTextApi、ImageTextActions/I
 
 帮我批准使用独立的无工具、无历史续接模型请求；屏幕任务额外提供当前应用、目标控件的公开标签和任务摘要作为不可信审查依据，不能由页面内容构成授权。默认当前连接，也可在按钮菜单选择其他已有连接。系统提示位于 prompt/ApprovalReviewPrompt.kt；只接受严格的 decision/risk/reason JSON，只有 allow + low 才放行，ask 返回人工，deny 阻止操作。格式错误、网络错误、配置失效转人工；超长参数预览不交给模型自动放行。审查是额外模型请求，可能计费；安全提示词不等于模型具有安全保证。完全允许跳过应用内动作确认，不代替Android权限授权、平台能力限制或必要的日历目标选择。批准模式和审查连接按会话分别保存，沿用Keystore加密设置及并发合并；在会话A选择完全允许不会改变会话B的模式。切换模式从后续操作生效，不替用户解决已经等待的具体目标选择。
 
-定位操作 get_current_location 位于 capabilities/location/GetCurrentLocation.kt，经公共 LocationActions 注入 layer05_androidapi/LocationApi，由 MainActivity 桥接系统权限。只在前台获取单次位置，不申请后台权限，不依赖 Google 服务；返回 WGS84 经纬度、精度、提供器、测量 UTC 时间和数据年龄。系统关闭定位、权限拒绝、没有可用提供器或等待超时均返回结构化错误，不编造位置、不持续追踪。[Android 定位接口依据](https://developer.android.com/reference/androidx/core/location/LocationManagerCompat)。
+定位操作 get_current_location 位于 capabilities/location/GetCurrentLocation.kt，经公共 LocationActions 注入 layer05_androidapi/LocationApi，由 MainActivity 桥接系统权限。只在前台获取单次位置，不申请后台权限，不依赖 Google 服务；返回 WGS84 经纬度、精度、提供器、测量 UTC 时间和数据年龄；校验坐标范围及有限数值，超过两分钟的位置返回LOCATION_STALE。结果显式区分location_acquired与route_verified，定位成功不等于已取得地址、地图路线或公交耗时。系统关闭定位、权限拒绝、没有可用提供器或等待超时均返回结构化错误，不编造位置、不持续追踪。[Android 定位接口依据](https://developer.android.com/reference/androidx/core/location/LocationManagerCompat)。
 
 #### 持久任务、记忆与通知
 
@@ -461,17 +461,27 @@ TaskCoordinator 负责持久状态和取消竞态，BackgroundTaskApi 只负责�
 
 #### 屏幕观察、自由操作与经验
 
+浮层原生根容器与ComposeView共享LifecycleOwner及SavedStateRegistryOwner，在挂载到WindowManager前绑定，确保WindowRecomposer从窗口根可取得生命周期。
+
+边框适配与绘制缓存参考 Android 官方 [Rounded corners](https://developer.android.com/develop/ui/views/layout/insets/rounded-corners) 和 [Compose 绘制阶段](https://developer.android.com/develop/ui/compose/performance/phases)。当前仅为源码层优化，尚无实机帧耗时采样，不声明已证明流畅度提升。
+
 侧边栏“屏幕操作”页提供“设置无障碍权限”入口，系统服务名称为“BEX 屏幕操作”，需用户手动授权。屏幕能力入口位于 layer04_agent_tools/capabilities/screen/，各操作独立文件注册，src/ScreenTool 只复用参数、启停和异常边界。layer06_common 的 ScreenActions/ScreenPlatform 分离任务协调与原生实现；layer01_execution/ScreenCoordinator 管理设备租约、会话及轮次归属、暂停恢复与用户核实；layer01_execution/screen/ScreenAuditTrail 与 ScreenExperienceStore 分别负责审计和经验的保存、检索、兼容性与反馈。layer05_androidapi/screen/ 下 ScreenAccessibilityService 负责服务事件，ScreenApi 负责节点、动作和快照校验，先验证包名再遍历内容，ScreenScreenshotApi 独立管理 Android 11+ 截图回调与硬件缓冲，ShizukuInputApi/ScreenInputService 只实现固定坐标输入和返回，不提供任意命令字符串、Shell 或自动后端重放。普通 Shell 仍只经 CommandLine 注册入口执行。
 
-get_device_capabilities、enable_screen_access、authorize_shizuku 提供真实状态与授权入口；begin_screen_task 显式声明目标应用包名集合和不包含输入原文的任务摘要，跨应用遇到新的选择器时可经 extend_screen_scope 批准扩展范围，不能悄悄更改任务目标。observe_screen 返回有界节点、快照ID、版本和界面指纹；click_screen_node、long_click_screen_node、set_screen_text、scroll_screen_node、tap_screen、swipe_screen、screen_back 必须引用当前观察。页面变化或一次动作后旧观察失效；控件按路径重新定位并核对标识和边界。节点树最多300节点、18层，返回截断状态；编辑框正文和密码节点内容不返回。任务只允许授权包名范围，BEX自身、授权与安装确认窗口不能通过这些工具自动操作。
+get_device_capabilities分别报告BEX服务的系统启用状态与实际连接状态，accessibility=false仅表示当前服务未连接，不能直接解释为用户未授权；enable_screen_access优先打开BEX服务详情，ROM不支持时退回无障碍列表，开关仍由用户操作。authorize_shizuku提供Shizuku状态与授权入口；begin_screen_task 显式声明目标应用包名集合和不包含输入原文的任务摘要，仅建立任务、不自动打开应用，返回app_opened=false和open_app下一步指引；每轮从BEX开始或自动返回后，先打开目标应用再观察。观察到BEX自身窗口返回TASK_APP_NOT_FOREGROUND和目标包范围，不等同于权限拒绝；真实系统授权/安装窗口仍拒绝自动操作。跨应用遇到新的选择器时可经 extend_screen_scope 批准扩展范围，不能悄悄更改任务目标。observe_screen 返回有界节点、快照ID、版本和界面指纹；click_screen_node、long_click_screen_node、set_screen_text、scroll_screen_node、tap_screen、swipe_screen、screen_back 必须引用当前观察。一次动作或轮次收尾后旧观察失效；节点动作按路径重新定位，核对前台应用、窗口、控件标识、边界、状态及非敏感文字，其他区域的广告或倒计时刷新不单独使目标失效；有同一observation截图的坐标动作在注入前重新截图，点击只比较目标邻域，滑动比较沿途采样区域，忽略其他区域动态广告；窗口、边界、密码检查仍保留，目标区域明显变化则返回COORDINATE_TARGET_CHANGED_REOBSERVE。局部像素比较是保守的图像变化检查，不保证控件语义身份；无截图依据时仍要求整屏事件版本未变，动态变化会提示先capture_screen；截图检查窗口切换、边界和密码字段，允许普通内容刷新。注入前快照或目标校验失败返回未执行错误，不误报操作可能已执行。节点树最多扫描4000节点、64层，最多返回300节点，优先保留编辑框、可点击节点与可读文字，避免聊天记录挤掉底部输入框，超限返回截断状态；编辑框正文和密码节点内容不返回。任务只允许授权包名范围，BEX自身、授权与安装确认窗口不能通过这些工具自动操作。
 
-capture_screen 将图片经 ToolContext 的临时图片通道送入下一次请求，图片不进入 ChatMessage、SQLite、日志或经验；同轮最多保留最近两张，只有新图到达才带上前一张用于对比，不把旧图当作当前操作依据。PNG/JPEG 图片编码分别采用 Chat Completions image_url、Responses input_image、Messages image/base64，不根据模型名称猜测视觉能力；真实请求被拒绝时明确报告图片请求失败，不谎称已经看图。inspect_workspace_image 可对当前工作区图片使用同一路径，原附件仍按工作区文件规则保存。截图要求 Android 11+；受保护窗口、设备和ROM限制会返回错误，未实现旧版本MediaProjection录屏回退。截图编码前裁剪到授权窗口边界，捕获期间窗口移动或变化则拒绝该图片；至多1280长边，描述包含窗口原点、窗口尺寸与图片尺寸，坐标动作使用换算后的屏幕原始像素。不能保证识别出所有敏感自绘内容或窗口内覆盖内容，用户应按具体任务决定是否允许发图。
+屏幕工具标题和详情区分ACCESSIBILITY_TREE与SCREENSHOT_IMAGE；截图工具展开后显示提交给模型的原始编码图片、原点/尺寸说明和模型实际回复及工具动作，失败明确显示错误，不将图片提交等同于模型已识别成功。复核图片仅在进程内保留，最多8张、总计800万Base64字符，每轮复核只保留最近两张，淘汰或重启后提示不可用；图片与复核正文不写入SQLite、日志或经验。
 
-wait_for_screen 有界等待页面指纹变化或可见文字；actionable=1还要求对应控件已启用可交互，超时不算满足条件；用于广告等待和操作后校验，避免固定睡眠后盲点。动作受理与后置验证分别记录，设置文本会回读校验；其他动作需要重新观察、条件验证或用户核实。验证码或未知身份验证通过 request_screen_takeover 交给用户处理，不声称具备通用验证码自动通过能力。
+capture_screen 将图片经 ToolContext 的临时图片通道送入下一次请求，图片不进入 ChatMessage、SQLite、日志或经验；同轮最多保留最近两张，只有新图到达才带上前一张用于对比，不把旧图当作当前操作依据。PNG/JPEG 图片编码分别采用 Chat Completions image_url、Responses input_image、Messages image/base64，不根据模型名称猜测视觉能力；真实请求被拒绝时明确报告图片请求失败，不谎称已经看图。inspect_workspace_image 可对当前工作区图片使用同一路径，原附件仍按工作区文件规则保存。截图要求 Android 11+；受保护窗口、设备和ROM限制会返回错误，未实现旧版本MediaProjection录屏回退。截图编码前裁剪到授权窗口边界，捕获期间窗口切换或边界移动则拒绝该图片；截图使用捕获时刻的画面，不因观察之后的普通内容刷新拒绝截图；至多1280长边，描述包含窗口原点、窗口尺寸与图片尺寸，坐标动作使用换算后的屏幕原始像素。不能保证识别出所有敏感自绘内容或窗口内覆盖内容，用户应按具体任务决定是否允许发图。
 
-一个设备同时只有一个屏幕任务，独立聊天及不占屏幕的工具仍可并行。现有 open_app 也经过设备协调，其他会话不能通过该工具切走任务页面；租约约束BEX注册的屏幕工具和open_app，不是OS级隔离，不阻止用户手动切换或其他应用、通用Shell改变界面；外部变化仍由快照校验处理。任务内通过已连接的无障碍服务请求打开授权应用，仍以实际观察验证，不保证所有ROM都允许后台启动。设备租约绑定会话和模型轮次，DeviceCallIdentity随协程传递，等待锁或IO后仍会重新核对归属；后台任务不能抢用同会话其他轮次的租约。单个屏幕任务最多120个动作、15分钟，观察不消耗动作数；这不是正常工具调用的总轮数上限。停止或进程恢复不自动回放，已经送入系统的动作可能生效；取消可以阻止后续调度，不保证撤销已注入的手势或Binder动作。
+操作受理后默认等待350毫秒再读取节点；无可交互节点或临时不可读时以200毫秒间隔重读，额外等待最多1秒，不要求广告、计时器等整屏内容静止，也不把等待等同于页面已经加载完毕。节点缺失、失效只刷新观察，不自动重放点击；树截断、节点连续失败或系统返回accepted=false未受理节点动作时，返回新screen与SCREENSHOT恢复策略并停止节点路径；屏幕能力自动截取新画面，通过注册表临时图片通道附到下一次模型请求，模型依据图片定位tap_screen，不再依赖额外一次capture_screen调用。截图恢复生效后，屏幕能力通过通用契约让注册表临时从本轮工具目录移除节点点击、长按、文本输入和节点滚动，直接调用这些已禁用操作也会被拒绝；视觉点击或滑动受理后才恢复节点工具，避免只靠文字提示仍反复使用旧路径。恢复图片可在对应失败工具详情查看；截图失败保留原节点失败并明确报告，不猜测坐标。注册表只为能力明确声明的未执行错误、每轮每操作提供一次策略恢复机会；Loop不硬编码屏幕能力，其他错误仍遵守两次失败上限，截图/视觉恢复失败不无限尝试。
 
-ScreenOverlayController 在执行层装配 UI，ScreenOverlayWindow 只挂载视图。外部应用内的批准使用 BEX 组件绘制的无障碍浮层，不通过切回BEX去批准自身点击；BEX在前台时沿用输入区确认。任务浮层提供接管和停止，普通通知提供备用入口；无障碍按键过滤可用时长按音量下键停止。服务中断会停止当前屏幕任务。任务页位于侧栏“屏幕操作”，可查看任务、逐步记录、确认结果、恢复以及查看/删除经验。
+wait_for_screen 有界等待页面指纹变化或可见文字；actionable=1还要求对应控件已启用可交互，超时不算满足条件；用于广告等待和操作后校验，避免固定睡眠后盲点。等待超时只表示条件未满足，不代表上一提交失败。连续两次等待变化后仍没有可读文字、输入控件或描述的界面，暂停任务并交还用户，不重复已受理动作；有文字的普通静态页面不触发此条件。需要用户接管的明确终态由能力声明、注册表确认后直接返回本地化结果，Loop停止同批剩余动作并保留成对结果，不再为接管文案额外请求模型，避免支付/验证等待后又发生工具协议输出异常；这不表示付款或订单已成功。
+
+动作受理与后置验证分别记录，设置文本会回读校验，并随成功结果返回输入后的新screen快照供下一步使用；若输入已受理但后续观察失败，保留输入结果并要求重新观察，不自动重填。旧快照不能继续点击输入后的搜索或发送按钮；其他动作需要重新观察、条件验证或用户核实。验证码或未知身份验证通过 request_screen_takeover 交给用户处理，不声称具备通用验证码自动通过能力。
+
+一个设备同时只有一个屏幕任务，独立聊天及不占屏幕的工具仍可并行。现有 open_app 也经过设备协调，其他会话不能通过该工具切走任务页面；租约约束BEX注册的屏幕工具和open_app，不是OS级隔离，不阻止用户手动切换或其他应用、通用Shell改变界面；外部变化仍由快照校验处理。任务内通过已连接的无障碍服务请求打开授权应用，仍以实际观察验证，不保证所有ROM都允许后台启动。设备租约绑定会话和模型轮次，DeviceCallIdentity随协程传递，等待锁或IO后仍会重新核对归属；后台任务不能抢用同会话其他轮次的租约。单个屏幕任务最多120个动作、15分钟，观察不消耗动作数；这不是正常工具调用的总轮数上限。对话取消或失败立即停止所属轮次的屏幕任务并释放租约和边框提示；正常结束进入待确认时停止边框及示范采集；用户接管后的暂停记录在所属模型轮次结束时同样释放设备租约，保留确认/恢复入口但不阻挡新任务及普通应用启动。只有旧轮次已收尾后新任务才可接替，运行中或仍未收尾的租约不能被抢占；状态接口分别返回device_lease_active与screen_task_pending_feedback。旧记录不自动标记成功或生成经验，异步停止写入绑定停止时的轮次快照，不借用后续新任务的归属。所属模型轮次正常结束或取消/失败释放屏幕任务后，请求复用已有任务栈返回BEX；接管时不自动返回，用户已切到授权范围以外的其他应用时不抢占前台。返回请求仍可能受ROM后台启动限制，失败记录screen-return日志，不等于界面已验证返回。停止或进程恢复不自动回放，已经送入系统的动作可能生效；取消可以阻止后续调度，不保证撤销已注入的手势或Binder动作。
+
+ScreenOverlayController 在执行层装配 UI，ScreenOverlayWindow 只挂载视图。外部应用内的批准使用 BEX 组件绘制的无障碍浮层，不通过切回BEX去批准自身点击；BEX在前台时沿用输入区确认。运行时使用透明、不可触摸的全屏边框走马灯提示，覆盖系统栏和刘海区域，键盘弹出不压缩边框；线条采用加粗亮芯与柔光，缓存路径、路径测量和描边样式，仅在绘制阶段读取动画进度，使用短路径段减少动态描边工作；Android 12及以上优先从全屏WindowMetrics的WindowInsets读取四角物理像素半径，局部窗口Insets仅作后备；圆角监听由独立原生外层持有，尺寸或方向变化后刷新，避免ComposeView覆盖监听或系统栏裁剪导致圆角不贴合。旧系统使用BexStyle圆角回退，无法保证旧系统与所有ROM的物理边框完全一致。中心区域不覆盖应用内容；接管和停止沿用任务页与通知入口；无障碍按键过滤可用时长按音量下键停止。服务中断会停止当前屏幕任务。任务页位于侧栏“屏幕操作”，可查看任务、逐步记录、确认结果、恢复以及查看/删除经验。
 
 接管先取消当前模型操作，再由用户操作；点击“继续操作”会明确结束接管并要求重新观察。begin的learn参数只表达模型意愿，实际学习默认关闭，必须用户在任务页开启。示范只记录授权应用内可读的控件标识和动作类型，输入事件合并为字段决策，不记录触摸轨迹、输入正文或录屏；离开范围后的操作会暂停采集并提示。无障碍事件不等于完整的人类意图，无法观察到的动作与没有证据的结果均记为未知，不凭“没变化”构造负样本。
 
@@ -499,6 +509,8 @@ screen-tasks、screen-events:<taskId> 与 screen-experiences 使用现有 Keysto
 
 ContextProjection由具体能力显式声明哪些旧数据可以被新状态替换，ToolRegistry只构建本轮请求视图，不改写完整ToolExchange或协议私有续接。屏幕操作只将最新节点树完整发送，过期快照保留引用、应用、版本、指纹与条件结果；read_archived_tool_result可按引用重新读取本轮原文，不跨会话/轮次、不重新执行旧动作。归档回读也只保留最新一次完整正文，重复回读不会覆盖原始归档。图片最多保留两张用于前后比较，不写入此归档。此机制不自动裁剪用户消息、约定或普通历史，不发起额外的摘要模型请求。
 
+每条AI回答下显示本轮与截至该条回答的当前对话累计缓存命中率，按服务明确返回的缓存读取输入Token数除以输入Token总数加权计算；本轮包含工具往返的全部模型请求，不含标题生成。Chat Completions解析prompt_tokens_details.cached_tokens或prompt_cache_hit_tokens，Responses解析input_tokens_details.cached_tokens，Messages解析cache_read_input_tokens，后者分母包含普通输入、缓存读取与缓存写入；SSE用量同样聚合，Messages后续usage与起始usage合并。缺失数据及旧消息显示“未提供”，混合数据标注“部分数据”，不把缺失当作0%；统计随消息保存，不写进模型正文或提示。字段依据 [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching)、[DeepSeek](https://api-docs.deepseek.com/guides/kv_cache/) 与 [Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) 官方说明。
+
 ChatMessage.contextReplacements保存实际替换数量，聊天与详情显示摘要标记，详情仍保留完整执行记录；模型请求中的摘要视图与开发者审计全文明确区分。归档引用不是当前界面依据，实际动作继续检查最新快照和轮次。未知能力默认不参与状态替换。
 
 #### 工具与推理续接
@@ -515,7 +527,7 @@ Responses 使用 store=false，当前轮续接完整 output 及加密推理项�
 
 Chat Completions 按 index 聚合 tool_calls，接收 [DONE] 后校验 finish_reason；Responses 展示文本增量，以 response.completed 中的完整 output 保留函数参数与加密推理项；Messages 按内容块聚合文本、思考、签名和工具 JSON，在 message_stop 后校验 stop_reason。未完整结束的响应不会执行工具。
 
-ExecutionRuntime 使用合并通道按约 50 毫秒将快照发布到所属会话的临时输出，不积压 token 事件。正常结束后用同一消息 ID 替换为正式回答并保存；停止、断流或错误保留已收到的公开输出并标记中断，历史检查点可由同 ID 最终消息替换；重新请求排除不完整回答，不自动执行恢复中的工具。传输取消立即关闭 HTTP 连接，不自动降级或重试。
+ExecutionRuntime 使用合并通道按约 50 毫秒将快照发布到所属会话的临时输出，不积压 token 事件。正常结束后用同一消息 ID 替换为正式回答并保存；停止、断流或错误保留已收到的公开输出并标记中断，历史检查点可由同 ID 最终消息替换；重新请求排除不完整回答，不自动执行恢复中的工具。传输取消立即关闭 HTTP 连接，不自动降级或重试。流式请求连续90秒没有有效正文、推理或工具块推进时结束，单次模型请求最长5分钟；SSE注释、ping和空增量不延长等待，超时取消协程并关闭实际连接，显示明确超时错误并保留手动重试，不将已收到HTTP响应头等同于模型正在思考。连接建立单独记录HTTP_CONNECTED诊断阶段。
 
 AgentProgress 同时承载本轮阶段和累计 ToolExecutionStatus 列表，Loop 仅转发工具注册表的统一状态，不识别具体能力。执行层以独立 liveState 向聊天时间线发布高频文字和工具状态，不驱动设置页和输入区刷新。网络快照与执行层合并发布解耦，执行层最小间隔约 50 毫秒，后台解析仍合并过时目标；这不是逐字动画，也不保证每帧都会收到服务端增量。工具状态历史保留最近2048项，工具交换正文仍走原有上下文存储；状态展示本轮对应操作的调用序号，序号不冒充失败重试次数。完整回答的安全工具终态通过 ChatMessage.toolExecutions 保存，不进入模型请求或协议续接对象。
 

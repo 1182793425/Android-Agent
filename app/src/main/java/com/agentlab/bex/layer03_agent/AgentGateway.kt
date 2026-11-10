@@ -14,6 +14,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
     private val connections = connections.associateBy { it.protocol }
     val protocols: List<AiProtocol> = this.connections.values.map { AiProtocol(it.protocol, it.displayName) }
     init { require(this.connections.size == connections.size) }
+    var protocolFallbackMessage: (UiLanguage) -> String = { ChatFailure.PROTOCOL_OUTPUT.name }
     var authorizeTool: suspend (ToolCall, String?, String?, AiSettings) -> Boolean = { _, _, _, _ -> false }
     val presets get() = ProviderPresets.entries
     suspend fun inspect(profile: ModelProfile, action: InspectionAction, token: String): ProfileInspection =
@@ -66,6 +67,8 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         var phase = ConversationPhase.WAITING_MODEL
         val statuses = linkedMapOf<String, ToolExecutionStatus>()
         val committedTrace = mutableListOf<ConversationTraceNode>()
+        var cacheUsage = CacheUsage()
+        var visionReviews = emptyList<VisionReview>()
         var currentRound = 0
         fun currentTrace(includePending: Boolean = false): List<ConversationTraceNode> {
             val parts = current.parts.ifEmpty { buildList {
@@ -79,7 +82,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         val exchanges = mutableListOf<AiToolExchange>()
         var contextReplacements = 0
         fun publish() {
-            onProgress(AgentProgress(pending.copy(text = current.text, reasoningText = current.reasoning, contextReplacements = contextReplacements,
+            onProgress(AgentProgress(pending.copy(visionReviews = visionReviews, cacheUsage = cacheUsage, text = current.text, reasoningText = current.reasoning, contextReplacements = contextReplacements,
                 trace = committedTrace.toList() + currentTrace(includePending = true),
                 toolExecutions = statuses.values.toList(), toolExchanges = exchanges.map { it.copy(continuation = null) }), phase, statuses.values.toList()))
         }
@@ -99,6 +102,9 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         var round = 0
         val consecutiveFailures = mutableMapOf<String, Int>()
         var reportObstacle = false
+        var protocolCorrections = 0
+        var correctionFrames = emptyList<VisionFrame>()
+        var protocolFeedback = emptyList<ChatMessage>()
         // 整轮使用同一消息 ID，增量不会被列表当成新消息反复插入。
         while (currentCoroutineContext().isActive) {
             currentCoroutineContext().ensureActive()
@@ -109,24 +115,72 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             val view = tools.contextView(exchanges.toList())
             synchronized(progressLock) { contextReplacements = view.replacements; publish() }
             val projectionPrompt = if(view.replacements > 0) listOf(ChatMessage(role = ChatRole.SYSTEM, text = com.agentlab.bex.layer03_agent.prompt.ContextProjectionPrompt.note(view.replacements))) else emptyList()
-            val frames = tools.takeVisionFrames()
-            val result = try { connection.complete(AiRequest(prefix + stopPrompt + projectionPrompt + messages, settings,
+            val frames = correctionFrames.ifEmpty { tools.takeVisionFrames() }
+            correctionFrames = emptyList()
+            if (frames.isNotEmpty()) synchronized(progressLock) {
+                visionReviews = frames.mapNotNull { frame -> frame.sourceCallId?.let { callId ->
+                    val key = "$messageId:r$round:$callId"
+                    VisionReviewCache.put(key, frame)
+                    VisionReview(callId, key)
+                } }
+                publish()
+            }
+            val result = try { connection.complete(AiRequest(prefix + stopPrompt + projectionPrompt + protocolFeedback + messages, settings,
                 tools = if (reportObstacle) emptyList() else tools.definitions, exchanges = view.exchanges, frames = frames,
                 onProgress = { progress -> synchronized(progressLock) {
                     current = progress
-                    phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.connected && progress.text.isEmpty()))
+                    phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.reasoning.isNotEmpty() && progress.text.isEmpty()))
                         ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
                     publish()
-                } })).also { ProtocolTextGuard.validate(it.text) } } catch (e: Exception) {
-                    ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", if (e is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED", e); if (frames.isNotEmpty() && e is AiException && e.failure == ChatFailure.REQUEST_REJECTED) throw AiException(ChatFailure.IMAGE_INPUT_REJECTED); throw e
+                } })).also { reply ->
+                    if (frames.isNotEmpty()) synchronized(progressLock) {
+                        val actual = buildString {
+                            append(reply.text)
+                            reply.toolCalls.forEach { append("\n").append(it.name).append(" ").append(it.arguments) }
+                        }.take(32_000)
+                        visionReviews = visionReviews.map { it.copy(response = ToolInvocationPreview.sanitize(actual, settings, 32_000)) }
+                        publish()
+                    }
+                    ProtocolTextGuard.validate(reply.text)
+                } } catch (e: Exception) {
+                    if (frames.isNotEmpty()) synchronized(progressLock) {
+                        visionReviews = visionReviews.map { it.copy(failure = (e as? AiException)?.failure?.name ?: e.javaClass.simpleName) }
+                        publish()
+                    }
+                    ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", if (e is kotlinx.coroutines.CancellationException) "CANCELLED" else "FAILED", e)
+                    if (e is AiException && e.failure == ChatFailure.PROTOCOL_OUTPUT) {
+                        synchronized(progressLock) { cacheUsage += CacheUsage(missingRequests = 1) }
+                        if (protocolCorrections == 0) {
+                            protocolCorrections++
+                            protocolFeedback = listOf(ChatMessage(role = ChatRole.SYSTEM,
+                                text = com.agentlab.bex.layer03_agent.prompt.ProtocolRecoveryPrompt.feedback(e.protocolText, settings)))
+                            correctionFrames = frames
+                            ExecutionLog.record(conversationId, messageId, "protocol-format-recovery", "STARTED")
+                            round++
+                            continue
+                        }
+                        // 修正仍失败时用明确结果收口，不把已执行的工具结果变成一次笼统协议崩溃。
+                        val text = protocolFallbackMessage(settings.language)
+                        ExecutionLog.record(conversationId, messageId, "protocol-format-recovery", "EXHAUSTED")
+                        return@withContext pending.copy(text = text, cacheUsage = cacheUsage, visionReviews = visionReviews,
+                            systemPrompt = (prefix + stopPrompt + projectionPrompt + protocolFeedback).map { it.text },
+                            contextReplacements = contextReplacements, webEvidence = evidence.toList(),
+                            toolExchanges = exchanges.map { it.copy(continuation = null) },
+                            toolExecutions = synchronized(progressLock) { statuses.values.toList() },
+                            trace = synchronized(progressLock) { committedTrace.toList() } +
+                                ConversationTraceNode("$messageId:format-outcome", TraceKind.TEXT, text, finalAnswer = true),
+                            durationMs = (System.nanoTime() - startedAt) / 1_000_000)
+                    }
+                    if (frames.isNotEmpty() && e is AiException && e.failure == ChatFailure.REQUEST_REJECTED) throw AiException(ChatFailure.IMAGE_INPUT_REJECTED); throw e
                 }
             ExecutionLog.record(conversationId, messageId, "model:$round:${profile.protocol}", "COMPLETED")
             synchronized(progressLock) {
+                cacheUsage += result.cacheUsage
                 // 非流式或未公开推理的响应仍记录实际提供的内容；不伪造内部思考。
                 if (current.text != result.text || current.reasoning != result.reasoning.orEmpty())
                     current = AiProgress(result.text, result.reasoning.orEmpty())
             }
-            if (result.toolCalls.isEmpty()) return@withContext pending.copy(text = result.text, systemPrompt = (prefix + stopPrompt + projectionPrompt).map { it.text }, contextReplacements = contextReplacements,
+            if (result.toolCalls.isEmpty()) return@withContext pending.copy(visionReviews = visionReviews, cacheUsage = cacheUsage, text = result.text, systemPrompt = (prefix + stopPrompt + projectionPrompt + protocolFeedback).map { it.text }, contextReplacements = contextReplacements,
                 provider = result.provider, model = result.model, webEvidence = evidence.toList(),
                 toolExchanges = exchanges.map { it.copy(continuation = null) }, reasoningText = result.reasoning,
                 toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model,
@@ -143,17 +197,31 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                     phase = ConversationPhase.USING_TOOL
                     publish()
                 }
-                val item = if (reportObstacle) org.json.JSONObject().put("error", "REPEATED_FAILURE_STOP")
+                val item = if (tools.terminalMessage != null) org.json.JSONObject()
+                    .put("error", "TURN_ENDED_USER_TAKEOVER").put("failed", true)
+                    .put("action_executed", false).toString()
+                    else if (reportObstacle) org.json.JSONObject().put("error", "REPEATED_FAILURE_STOP")
                     .put("failed", true).put("reason", "已有操作连续失败两次，剩余动作未执行，请报告障碍").toString()
                     else tools.execute(call)
                 val outcome = runCatching { org.json.JSONObject(item) }.getOrNull()
                 val failed = outcome?.let { it.optBoolean("failed") || it.has("error") ||
                     (it.has("exit_code") && it.optInt("exit_code") != 0) } == true
                 consecutiveFailures[call.name] = if (failed) (consecutiveFailures[call.name] ?: 0) + 1 else 0
-                if ((consecutiveFailures[call.name] ?: 0) >= 2) reportObstacle = true
+                if ((consecutiveFailures[call.name] ?: 0) >= 2 && !tools.allowFailureRecovery(call, item)) reportObstacle = true
                 AiToolResult(call.id, item)
             }
             exchanges.add(AiToolExchange(result.toolCalls, results, result.text, result.reasoning, result.continuation))
+            tools.terminalMessage?.let { message ->
+                return@withContext pending.copy(text = message, cacheUsage = cacheUsage, visionReviews = visionReviews,
+                    provider = result.provider, model = result.model, requestedModel = settings.model,
+                    systemPrompt = (prefix + stopPrompt + projectionPrompt + protocolFeedback).map { it.text },
+                    contextReplacements = contextReplacements, webEvidence = evidence.toList(),
+                    toolExchanges = exchanges.map { it.copy(continuation = null) },
+                    toolExecutions = synchronized(progressLock) { statuses.values.toList() },
+                    trace = synchronized(progressLock) { committedTrace.toList() } +
+                        ConversationTraceNode("$messageId:handover", TraceKind.TEXT, message, finalAnswer = true),
+                    durationMs = (System.nanoTime() - startedAt) / 1_000_000)
+            }
             round++
         }
         throw CancellationException("对话已停止")

@@ -18,7 +18,7 @@ data class AgentProgress(val message: ChatMessage, val phase: ConversationPhase,
     val tools: List<ToolExecutionStatus> = emptyList())
 data class AiReply(val text: String, val provider: String, val model: String,
     val toolCalls: List<AiToolCall> = emptyList(), val reasoning: String? = null,
-    val continuation: String? = null)
+    val continuation: String? = null, val cacheUsage: CacheUsage = CacheUsage(missingRequests = 1))
 interface AiConnection {
     /** 适配器按协议注册，厂商品牌仅是用户连接配置。 */
     val protocol: ConversationProtocol
@@ -27,4 +27,7 @@ interface AiConnection {
     suspend fun complete(request: AiRequest): AiReply
     suspend fun inspect(profile: ModelProfile, action: InspectionAction, token: String): ProfileInspection
 }
-class AiException(val failure: ChatFailure) : Exception(failure.name)
+class AiException(val failure: ChatFailure, val httpStatus: Int? = null, val protocolText: String? = null) : Exception(failure.name), DiagnosticFailure {
+    override val diagnosticCode: String get() = failure.name +
+        (httpStatus?.takeIf { it in 100..599 }?.let { ":HTTP_$it" } ?: "")
+}

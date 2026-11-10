@@ -21,6 +21,8 @@ data class ChatMessage(
     val systemPrompt: List<String> = emptyList(),
     val delivery: MessageDelivery = MessageDelivery.COMPLETE,
     val contextReplacements: Int = 0,
+    val cacheUsage: CacheUsage = CacheUsage(),
+    val visionReviews: List<VisionReview> = emptyList(),
 )
 data class Conversation(
     val id: String = UUID.randomUUID().toString(),
@@ -67,7 +69,7 @@ data class AiSettings(
     val enabledCapabilityTypes: Set<CapabilityType> = CapabilityType.entries.toSet(),
     val capabilities: List<CapabilityConfig> = emptyList(),
 )
-enum class ChatFailure { IMAGE_INPUT_REJECTED, CONFIGURATION, CAPABILITY_CONFIGURATION, CAPABILITY_CONFLICT, TOOLS_UNAVAILABLE, AUTHENTICATION, RATE_LIMIT, CONTEXT_LIMIT, WEB_UNAVAILABLE, REQUEST_REJECTED, NETWORK, RESPONSE, PROTOCOL_OUTPUT, STORAGE }
+enum class ChatFailure { IMAGE_INPUT_REJECTED, CONFIGURATION, CAPABILITY_CONFIGURATION, CAPABILITY_CONFLICT, TOOLS_UNAVAILABLE, AUTHENTICATION, RATE_LIMIT, CONTEXT_LIMIT, WEB_UNAVAILABLE, REQUEST_REJECTED, NETWORK, RESPONSE_TIMEOUT, RESPONSE, PROTOCOL_OUTPUT, STORAGE }
 data class ChatSnapshot(
     val ready: Boolean = false,
     val conversations: List<Conversation> = emptyList(),

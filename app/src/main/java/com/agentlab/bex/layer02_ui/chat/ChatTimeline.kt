@@ -100,6 +100,17 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
         visibleLive.message ?: ChatMessage(id = it.messageId, role = ChatRole.ASSISTANT, text = "")
     }
     val timeline = if (pending == null) messages else messages + pending
+    val cacheTotals = remember(timeline) {
+        var total = CacheUsage()
+        buildMap<String, CacheUsage> {
+            timeline.filter { it.role == ChatRole.ASSISTANT }.forEach {
+                val usage = it.cacheUsage
+                total += if (usage.reportedRequests + usage.missingRequests == 0)
+                    CacheUsage(missingRequests = 1) else usage
+                put(it.id, total)
+            }
+        }
+    }
     val expanded = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
     val detailReady = remember(conversationId) { mutableStateMapOf<String, Boolean>() }
     val tableScrolls = remember(conversationId) { mutableMapOf<String, ScrollState>() }
@@ -300,6 +311,8 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
                                 .verticalScroll(rememberScrollState())
                                 .padding(start = BexStyle.md, top = BexStyle.xs),
                                 verticalArrangement = Arrangement.spacedBy(BexStyle.xs)) {
+                                ScreenReviewDetails(row.status?.operation, row.node?.callId,
+                                    timeline.firstOrNull { it.id == row.messageId })
                                 SelectionContainer { BexText(row.node?.text.orEmpty(), style = BexTheme.caption) }
                                 row.status?.let { ToolProcessMetrics(it) }
                                 row.status?.errorCode?.let { BexText(it, style = BexTheme.caption, color = BexTheme.colors.error) }
@@ -308,6 +321,10 @@ internal fun ChatTimeline(onSources: (ChatMessage) -> Unit, messages: List<ChatM
                     }
                     TimelineRowKind.SUMMARY -> if (message != null) CompletedProcess(message, expanded[row.expansionKey] == true, interactive, toggle)
                     TimelineRowKind.ACTIONS -> if (message != null) Column {
+                        BexText(stringResource(R.string.cache_hit_summary,
+                            cacheRateLabel(message.cacheUsage),
+                            cacheRateLabel(cacheTotals[message.id] ?: CacheUsage())),
+                            style = BexTheme.caption, color = BexTheme.colors.muted)
                         if (message.delivery != MessageDelivery.COMPLETE) {
                             BexText(stringResource(R.string.reply_interrupted), color = BexTheme.colors.muted)
                             if (message.id == messages.lastOrNull()?.id && !busy) BexButton(onRetry, enabled = interactive) { BexIcon(R.drawable.ic_retry, stringResource(R.string.chat_retry), tint = BexTheme.colors.error) }
@@ -363,4 +380,12 @@ private fun TimelineProcessEntry(row: TimelineRow, expanded: Boolean, interactiv
         })
     }
     ProcessHeader(label, row.running, expanded, interactive, onClick, arrow = row.kind != TimelineRowKind.STATUS)
+}
+
+/** 当前回答包含所有工具往返请求；累计只覆盖服务已报告的数据。 */
+@Composable
+private fun cacheRateLabel(usage: CacheUsage): String {
+    val percent = usage.percent ?: return stringResource(R.string.cache_hit_unavailable)
+    val value = String.format(java.util.Locale.getDefault(), "%.1f%%", percent)
+    return if (usage.missingRequests > 0) stringResource(R.string.cache_hit_partial, value) else value
 }

@@ -36,6 +36,30 @@ class AppLaunchApi(application: Application) : AppLaunchActions {
         val service = checkNotNull(com.agentlab.bex.layer05_androidapi.screen.ScreenAccessibilityService.active) { "ACCESSIBILITY_DISCONNECTED" }
         launch(service, packageName)
     }
+    /** 屏幕任务收尾复用已有应用任务栈；不借助 Shell，也不清空表单与导航。 */
+    suspend fun returnToBex(allowedForeground: Set<String>) = withContext(Dispatchers.Main.immediate) {
+        val initiator = com.agentlab.bex.layer05_androidapi.screen.ScreenAccessibilityService.active
+            ?: foreground.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+            ?: error("RETURN_TO_BEX_NO_ACTIVE_CONTEXT")
+        val service = com.agentlab.bex.layer05_androidapi.screen.ScreenAccessibilityService.active
+        val root = service?.rootInActiveWindow
+        try {
+            val current = root?.packageName?.toString()
+            val inputMethod = android.provider.Settings.Secure.getString(initiator.contentResolver,
+                android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
+            // 用户已离开任务应用时，不抢走其正在使用的其他应用。
+            if (current != null && current != initiator.packageName && current !in allowedForeground && current != inputMethod)
+                return@withContext
+            if (current == initiator.packageName) return@withContext
+        } finally {
+            root?.recycle()
+        }
+        val intent = checkNotNull(initiator.packageManager.getLaunchIntentForPackage(initiator.packageName)) {
+            "RETURN_TO_BEX_ENTRY_NOT_FOUND"
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        initiator.startActivity(intent)
+    }
+
     @Suppress("DEPRECATION")
     private suspend fun launch(initiator: android.content.Context, packageName: String) {
         require(packageName.length in 1..255 && packageName.matches(Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)*"))) { "INVALID_PACKAGE_NAME" }

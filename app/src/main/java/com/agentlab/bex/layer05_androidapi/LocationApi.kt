@@ -89,19 +89,26 @@ class LocationApi(private val context: Context) : LocationActions {
                     }
                 }
             checkNotNull(location) { "LOCATION_TIMEOUT" }
+            val ageMillis = ((android.os.SystemClock.elapsedRealtimeNanos() -
+                location.elapsedRealtimeNanos) / 1_000_000).coerceAtLeast(0)
+            check(location.latitude.isFinite() && location.latitude in -90.0..90.0 &&
+                location.longitude.isFinite() && location.longitude in -180.0..180.0) { "LOCATION_INVALID" }
+            check(ageMillis <= 120_000) { "LOCATION_STALE" }
             JSONObject()
+                .put("location_acquired", true)
+                .put("route_verified", false)
+                .put("instruction", "本次定位已取得；坐标不是地图地址、公交路线或耗时结果。继续用户要求的地图操作并读取实际路线；后续模型或地图失败不能改称定位失败，也不要凭坐标编造路线。")
                 .put("latitude", location.latitude)
                 .put("longitude", location.longitude)
                 .put(
                     "accuracy_meters",
-                    if (location.hasAccuracy()) location.accuracy else JSONObject.NULL,
+                    if (location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy >= 0)
+                        location.accuracy else JSONObject.NULL,
                 )
                 .put("measured_at_utc_ms", location.time)
                 .put(
                     "age_ms",
-                    ((android.os.SystemClock.elapsedRealtimeNanos() -
-                            location.elapsedRealtimeNanos) / 1_000_000)
-                        .coerceAtLeast(0),
+                    ageMillis,
                 )
                 .put("precise_permission", precise)
                 .put("coordinate_system", "WGS84")

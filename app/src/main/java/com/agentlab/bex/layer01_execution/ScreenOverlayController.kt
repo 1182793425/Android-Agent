@@ -33,24 +33,25 @@ class ScreenOverlayController(private val runtime: ExecutionRuntime) {
 
     private var controls: AutoCloseable? = null
 
-    private fun window(bottom: Boolean, content: @Composable () -> Unit): AutoCloseable {
+    private fun window(bottom: Boolean, perimeter: Boolean = false, content: @Composable (List<Float>?) -> Unit): AutoCloseable {
         val service =
             checkNotNull(ScreenAccessibilityService.active) { "ACCESSIBILITY_DISCONNECTED" }
         val owner = Owner()
         val view = ComposeView(service)
+        var corners by mutableStateOf<List<Float>?>(null)
         view.setViewTreeLifecycleOwner(owner)
         view.setViewTreeSavedStateRegistryOwner(owner)
         view.setContent {
             val state by runtime.state.collectAsState()
             BexDisplayMode(state.settings.themeMode, {}) {
                 BexLanguage(state.settings.language) {
-                    BexAppearance(state.settings.appearance) { BexTheme { content() } }
+                    BexAppearance(state.settings.appearance) { BexTheme { content(corners) } }
                 }
             }
         }
         val window =
             try {
-                ScreenOverlayWindow.attach(view, bottom)
+                ScreenOverlayWindow.attach(view, bottom, perimeter) { corners = it }
             } catch (e: Exception) {
                 view.disposeComposition()
                 owner.destroy()
@@ -87,8 +88,9 @@ class ScreenOverlayController(private val runtime: ExecutionRuntime) {
     fun controls(task: ScreenTaskState?) {
         runCatching { controls?.close() }
         controls = null
-        if (task == null || ScreenAccessibilityService.active == null) return
-        controls =
-            window(false) { com.agentlab.bex.layer02_ui.chat.ScreenFloatingControls(runtime) }
+        if (task?.phase != ScreenTaskPhase.RUNNING || ScreenAccessibilityService.active == null) return
+        controls = window(false, perimeter = true) { corners ->
+            com.agentlab.bex.layer02_ui.chat.ScreenOperationBorder(corners)
+        }
     }
 }

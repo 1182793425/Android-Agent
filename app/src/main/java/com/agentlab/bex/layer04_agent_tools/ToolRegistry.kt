@@ -24,7 +24,11 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
     }
     private val invocations = mutableMapOf<String, Int>()
     private val operations = linkedMapOf<String, AgentTool>()
-    val definitions: List<ToolDefinition>
+    var terminalMessage: String? = null
+        private set
+    private val unavailableOperations = mutableSetOf<String>()
+    private val discoveredDefinitions: List<ToolDefinition>
+    val definitions: List<ToolDefinition> get() = discoveredDefinitions.filter { it.name !in unavailableOperations }
     private val vision = mutableListOf<VisionFrame>()
     private var newVision = false
     fun takeVisionFrames(): List<VisionFrame> = if(newVision) vision.toList().also { newVision = false } else emptyList()
@@ -45,7 +49,16 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
                 discovered.add(definition)
             }
         }
-        definitions = discovered.toList()
+        discoveredDefinitions = discovered.toList()
+    }
+
+    private val grantedRecoveries = mutableSetOf<String>()
+    /** 每轮每个操作最多放行一次恢复，未知能力和未明确声明的错误仍按原上限收口。 */
+    fun allowFailureRecovery(call: ToolCall, result: String): Boolean {
+        if (call.name in grantedRecoveries) return false
+        if (operations[call.name]?.allowsFailureRecovery(call, result) != true) return false
+        grantedRecoveries.add(call.name)
+        return true
     }
 
     fun invocationDetails(call: ToolCall): String = ToolInvocationPreview.sanitize(
@@ -80,6 +93,13 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             reporter.update(ToolExecutionPhase.FAILED, error = code)
             return@coroutineScope error(code)
         }
+        if (call.name in unavailableOperations) {
+            reporter.update(ToolExecutionPhase.FAILED, error = "OPERATION_STRATEGY_CHANGED")
+            return@coroutineScope JSONObject().put("error", "OPERATION_STRATEGY_CHANGED")
+                .put("failed", true).put("action_executed", false)
+                .put("instruction", "本轮恢复策略已切换，此操作不再可用。仅使用当前工具目录；不要重放旧节点或猜测坐标。")
+                .toString()
+        }
         if (capability.approvalRequired && !capability.approvalHandledInternally && !authorize(call)) {
             reporter.update(ToolExecutionPhase.FAILED, error = "USER_DECLINED")
             return@coroutineScope error("USER_DECLINED")
@@ -97,7 +117,7 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
         var frame: VisionFrame? = null
         var projection: ContextProjection? = null
         val context = ToolContext(settings, conversationId = conversationId, turnId = turnId, onWebEvidence = { evidence.add(it) },
-            onProgress = { reporter.update(progress = it) }, onVisionFrame = { frame = it }, onContextProjection = { projection = it }, readArchive = { archive[it] })
+            onProgress = { reporter.update(progress = it) }, onVisionFrame = { frame = it.copy(sourceCallId = call.id) }, onContextProjection = { projection = it }, readArchive = { archive[it] })
         val heartbeat = launch { while (isActive) { delay(1_000); reporter.heartbeat() } }
         var cacheable = false
         var cleanupError: String? = null
@@ -180,8 +200,18 @@ class ToolRegistry(capabilities: List<AgentTool>, private val settings: AiSettin
             failed -> ToolExecutionPhase.FAILED; else -> ToolExecutionPhase.SUCCEEDED }, error = code)
         if (cleanupError != null) return@coroutineScope JSONObject().put("error", cleanupError)
             .put("execution_result", result).put("cleanup_details", cleanupDetail ?: cleanupError).put("failed", true).toString()
+        if (!timeout) capability.operationAvailabilityAfterResult(call, result).forEach { (operation, enabled) ->
+            if (operation in operations) {
+                if (enabled) unavailableOperations.remove(operation) else unavailableOperations.add(operation)
+            }
+        }
+        if (!failed && !timeout) capability.terminalMessage(call, result)?.takeIf { it.isNotBlank() }?.let {
+            terminalMessage = ToolInvocationPreview.sanitize(it, settings)
+        }
         if(!timeout) projection?.let { projections[call.id] = it; archive.putIfAbsent(it.reference, result) }
-        if (!failed && !timeout) frame?.let { if(vision.size == 2) vision.removeAt(0); vision.add(it); newVision = true }
+        val recoveryImage = failed && json?.optBoolean("recovery_image_attached") == true &&
+            capability.allowsFailureRecovery(call, result)
+        if ((!failed || recoveryImage) && !timeout) frame?.let { if(vision.size == 2) vision.removeAt(0); vision.add(it); newVision = true }
         if (cacheable && !failed && !timeout && allowCache) completed[key] = CachedResult(result, evidence.toList())
         result
     }

@@ -3,6 +3,8 @@ package com.agentlab.bex.layer05_androidapi.screen
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
@@ -29,6 +31,7 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
 
     private val stateLock = Any()
     private var generation = 0L
+    private var lastScreenshot: Pair<String, VisionFrame>? = null
     @Volatile private var captured: Captured? = null
     private val snapshot
         get() = captured?.observation
@@ -62,9 +65,13 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
     private fun root(): AccessibilityNodeInfo {
         unlocked()
         val root = checkNotNull(service().rootInActiveWindow) { "SCREEN_UNREADABLE" }
+        if (root.packageName?.toString() == context.packageName) {
+            root.recycle()
+            error("AGENT_WINDOW_REQUIRES_OPEN_APP")
+        }
         if (root.packageName?.toString() in forbidden) {
             root.recycle()
-            error("SYSTEM_OR_AGENT_WINDOW_REQUIRES_USER")
+            error("SYSTEM_WINDOW_REQUIRES_USER")
         }
         return root
     }
@@ -73,6 +80,7 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
         synchronized(stateLock) {
             generation++
             captured = null
+            lastScreenshot = null
         }
     }
 
@@ -82,10 +90,26 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
 
     override suspend fun status(): String =
         withContext(Dispatchers.Main.immediate) {
+            val connected = ScreenAccessibilityService.active != null
+            val component = ComponentName(context, ScreenAccessibilityService::class.java)
+            val enabled = runCatching {
+                Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                    .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == component }
+            }.getOrNull()
             val root = ScreenAccessibilityService.active?.rootInActiveWindow
             try {
                 JSONObject()
-                    .put("accessibility", ScreenAccessibilityService.active != null)
+                    .put("accessibility", connected)
+                    .put("accessibility_enabled", enabled ?: JSONObject.NULL)
+                    .put("accessibility_connected", connected)
+                    .put("accessibility_state", when {
+                        connected -> "CONNECTED"
+                        enabled == true -> "ENABLED_NOT_CONNECTED"
+                        enabled == false -> "NOT_ENABLED"
+                        else -> "CONNECTION_UNAVAILABLE_SETTING_UNKNOWN"
+                    })
+                    .put("accessibility_service", component.flattenToString())
+                    .put("accessibility_instruction", "accessibility表示当前可连接操作，不等于设置开关。ENABLED_NOT_CONNECTED只能说明开关已开但服务未连接，不能称用户未授权；NOT_ENABLED表示系统当前未列出BEX服务，不能仅凭全局无障碍开关判断。只在CONNECTED时操作屏幕。")
                     .put(
                         "interactive",
                         context.getSystemService(PowerManager::class.java).isInteractive,
@@ -108,12 +132,23 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
 
     override suspend fun enableAccessibility(): String =
         withContext(Dispatchers.Main.immediate) {
-            context.startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            val component = ComponentName(context, ScreenAccessibilityService::class.java).flattenToString()
+            // 部分ROM支持直达服务详情；不支持时退回系统无障碍列表，不替用户开启权限。
+            val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                .putExtra("android.intent.extra.COMPONENT_NAME", component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(details)
+            } catch (_: ActivityNotFoundException) {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: SecurityException) {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             JSONObject()
                 .put("status", "SETTINGS_OPENED")
+                .put("service_component", component)
                 .put("verified", false)
                 .put("message", context.getString(com.agentlab.bex.R.string.screen_enable_hint))
                 .toString()
@@ -130,6 +165,11 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                 rect.flattenToString(),
                 node.isClickable,
                 node.isEditable,
+                node.isEnabled,
+                node.isPassword,
+                node.isScrollable,
+                if (node.isEditable || node.isPassword) "" else node.text?.toString().orEmpty(),
+                if (node.isEditable || node.isPassword) "" else node.contentDescription?.toString().orEmpty(),
             )
             .joinToString("|")
     }
@@ -146,13 +186,13 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                 ) {
                     "FOREGROUND_OUTSIDE_TASK_SCOPE"
                 }
-                val nodes = JSONArray()
+                val collected = JSONArray()
                 val signatures = linkedMapOf<String, String>()
                 var visited = 0
                 var truncated = false
                 fun visit(node: AccessibilityNodeInfo, path: String, depth: Int) {
                     queryJob?.ensureActive()
-                    if (++visited > 300 || depth > 18) {
+                    if (++visited > 4000 || depth > 64) {
                         truncated = true
                         return
                     }
@@ -160,7 +200,7 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                         val rect = Rect()
                         node.getBoundsInScreen(rect)
                         val hidden = node.isPassword || node.isEditable
-                        nodes.put(
+                        collected.put(
                             JSONObject()
                                 .put("id", path)
                                 .put("resource", node.viewIdResourceName.orEmpty().take(256))
@@ -187,7 +227,7 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                         signatures[path] = signature(node)
                     }
                     for (index in 0 until node.childCount.coerceAtMost(100)) {
-                        if (visited >= 300) {
+                        if (visited >= 4000) {
                             truncated = true
                             break
                         }
@@ -200,9 +240,21 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                     }
                 }
                 visit(root, "0", 0)
-                check(epoch == ScreenAccessibilityService.epoch.get()) {
-                    "SCREEN_CHANGED_DURING_OBSERVATION"
-                }
+                // 深层聊天记录不能挤掉页面底部编辑器；扫描预算与返回节点预算分别限制。
+                val candidates = (0 until collected.length()).map { collected.getJSONObject(it) }
+                val selected = candidates.sortedByDescending { node ->
+                    when {
+                        node.optBoolean("editable") -> 4
+                        node.optBoolean("clickable") -> 3
+                        node.optString("text").isNotBlank() || node.optString("description").isNotBlank() -> 2
+                        node.optBoolean("scrollable") -> 1
+                        else -> 0
+                    }
+                }.take(300)
+                if (candidates.size > selected.size) truncated = true
+                val retained = selected.map { it.getString("id") }.toSet()
+                val nodes = JSONArray(candidates.filter { it.getString("id") in retained })
+                signatures.keys.retainAll(retained)
                 val packageName = root.packageName?.toString().orEmpty()
                 val version =
                     runCatching {
@@ -233,6 +285,7 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                 val json =
                     JSONObject()
                         .put("observation", id)
+                        .put("observation_method", "ACCESSIBILITY_TREE")
                         .put("package", packageName)
                         .put("version", version)
                         .put("environment", environment)
@@ -246,8 +299,14 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                     synchronized(stateLock) {
                         queryJob?.ensureActive()
                         check(generation == startedGeneration) { "SCREEN_OBSERVATION_CANCELLED" }
-                        check(epoch == ScreenAccessibilityService.epoch.get()) {
-                            "SCREEN_CHANGED_DURING_OBSERVATION"
+                        // 动态广告或倒计时不应让整棵节点树无法读取；动作前再次核对目标。
+                        val current = root()
+                        try {
+                            check(current.packageName == root.packageName && current.windowId == root.windowId) {
+                                "FOREGROUND_CHANGED"
+                            }
+                        } finally {
+                            current.recycle()
                         }
                         captured = Captured(it, epoch, root.windowId, signatures.toMap())
                     }
@@ -257,8 +316,8 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
             }
         }
 
-    private fun fresh(id: String): AccessibilityNodeInfo {
-        check(snapshot?.id == id && capturedEpoch == ScreenAccessibilityService.epoch.get()) {
+    private fun fresh(id: String, requireUnchangedContent: Boolean = true): AccessibilityNodeInfo {
+        check(snapshot?.id == id && (!requireUnchangedContent || capturedEpoch == ScreenAccessibilityService.epoch.get())) {
             "STALE_OBSERVATION"
         }
         val root = root()
@@ -295,14 +354,35 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
 
     override suspend fun act(observation: String, action: ScreenAction): String =
         withContext(Dispatchers.Main.immediate) {
-            val root = fresh(observation)
+            // 节点动作校验当前目标身份与内容；坐标动作仍要求整屏事件版本未变。
+            val nodeAction = action.kind in setOf("click", "long_click", "set_text", "scroll_forward", "scroll_backward")
+            val reference = lastScreenshot?.takeIf { it.first == observation }?.second
+            val visualAction = action.kind in setOf("tap", "swipe") && reference != null
+            if (action.kind in setOf("tap", "swipe") && reference == null && snapshot?.id == observation &&
+                capturedEpoch != ScreenAccessibilityService.epoch.get())
+                error("DYNAMIC_COORDINATE_REQUIRES_CAPTURE_SCREEN")
+            val root = fresh(observation, requireUnchangedContent = !nodeAction && !visualAction && action.kind != "back")
             try {
                 require(action.backend in setOf("accessibility", "shizuku"))
+                if (visualAction) {
+                    try {
+                        bounds(action, root)
+                        val currentFrame = screenshot(observation)
+                        check(withContext(Dispatchers.Default) {
+                            ScreenTargetComparison.matches(checkNotNull(reference), currentFrame, action)
+                        }) { "COORDINATE_TARGET_CHANGED_REOBSERVE" }
+                        fresh(observation, requireUnchangedContent = false).recycle()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        throw ScreenPreconditionException(e)
+                    }
+                }
                 if (action.backend == "shizuku") {
                     require(action.kind in setOf("tap", "swipe", "back"))
                     bounds(action, root)
                     return@withContext shizuku.input(action) {
-                        val current = fresh(observation)
+                        val current = fresh(observation, requireUnchangedContent = !visualAction && action.kind != "back")
                         current.recycle()
                     }
                 }
@@ -442,26 +522,31 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
     override suspend fun screenshot(observation: String): VisionFrame =
         withContext(Dispatchers.Main.immediate) {
             require(Build.VERSION.SDK_INT >= 30) { "SCREENSHOT_REQUIRES_ANDROID_11" }
-            val root = fresh(observation)
+            val root = fresh(observation, requireUnchangedContent = false)
             val region = Rect().also(root::getBoundsInScreen)
             try {
-                check(
-                    nodeSignatures.keys.none { path ->
-                        val node = resolve(root, path)
+                // 以截图前的实时节点检查密码，不拿旧文本签名拒绝动态页面。
+                var visited = 0
+                fun checkSensitive(node: AccessibilityNodeInfo, depth: Int) {
+                    check(++visited <= 2000 && depth <= 64) { "SCREENSHOT_TREE_LIMIT_REQUIRES_USER" }
+                    check(!node.isPassword || !node.isVisibleToUser) { "PASSWORD_WINDOW_REQUIRES_USER" }
+                    for (index in 0 until node.childCount) {
+                        val child = node.getChild(index) ?: continue
                         try {
-                            node.isPassword
+                            checkSensitive(child, depth + 1)
                         } finally {
-                            node.recycle()
+                            child.recycle()
                         }
                     }
-                ) {
-                    "PASSWORD_WINDOW_REQUIRES_USER"
                 }
+                checkSensitive(root, 0)
             } finally {
                 root.recycle()
             }
-            screenshotCapture.capture(observation, region) {
-                val current = fresh(observation)
+            // 截图反映捕获时刻；不要求内容从模型观察至今始终静止。
+            val windowEpoch = ScreenAccessibilityService.windowEpoch.get()
+            val frame = screenshotCapture.capture(observation, region) {
+                val current = fresh(observation, requireUnchangedContent = false)
                 try {
                     check(Rect().also(current::getBoundsInScreen) == region) {
                         "SCREEN_WINDOW_MOVED"
@@ -470,11 +555,14 @@ class ScreenApi(private val context: Context) : ScreenPlatform {
                     current.recycle()
                 }
                 check(
-                    capturedEpoch == ScreenAccessibilityService.epoch.get() &&
+                    windowEpoch == ScreenAccessibilityService.windowEpoch.get() &&
                         snapshot?.id == observation
                 ) {
                     "SCREEN_CHANGED_DURING_CAPTURE"
                 }
-            }
+            }.copy(originX = region.left, originY = region.top,
+                sourceWidth = region.width(), sourceHeight = region.height())
+            lastScreenshot = observation to frame
+            frame
         }
 }

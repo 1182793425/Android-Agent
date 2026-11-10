@@ -10,7 +10,7 @@ class BeginScreenTask(private val api: ScreenActions) :
     ScreenTool(
         api,
         "begin_screen_task",
-        "开始独占屏幕任务，声明目的和逗号分隔的应用包名范围；只允许这些应用内操作。learn=1允许记录去除输入正文的经验，0不学习。",
+        "建立屏幕任务并声明目标包名范围，不会自动打开应用；随后先用open_app打开本次目标包，再observe_screen。自动返回BEX后也必须重新打开目标应用。learn仅表示学习意愿，实际学习默认关闭，需用户在任务页开启。",
         """{"goal":{"type":"string","maxLength":2000},"packages":{"type":"string","maxLength":1600},"learn":{"type":"integer","minimum":0,"maximum":1}}""",
         listOf("goal", "packages", "learn"),
         true,

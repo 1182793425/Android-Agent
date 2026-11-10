@@ -386,7 +386,7 @@
     <string name="screen_access_service_label">BEX screen operation</string>
     <string name="screen_access_settings">Accessibility settings</string>
     <string name="screen_access_settings_failed">Could not open accessibility settings. Search device settings for Accessibility, then find BEX screen operation.</string>
-    <string name="screen_enable_hint">Enable BEX accessibility manually. Observation and actions remain within the approved task. Hold volume down or use floating Stop.</string>
+    <string name="screen_enable_hint">Confirm that “BEX Screen Control” is enabled in system settings. If enabled but disconnected, try switching it off and on, then return to BEX to check the connection. Hold volume down or stop from the notification or task page.</string>
     <string name="screen_controls_hint">One task owns the screen. Take over or stop at any time. Accepted actions do not prove completion.</string>
     <string name="screen_takeover">Take over / demonstrate</string>
     <string name="screen_runs">Tasks and steps</string>
@@ -426,8 +426,8 @@
     <string name="screen_enable">Enable accessibility</string>
     <string name="screen_shizuku">Authorize Shizuku</string>
     <string name="screen_begin">Begin screen task</string>
-    <string name="screen_observe">Observe screen</string>
-    <string name="screen_capture">Capture screen</string>
+    <string name="screen_observe">Screen · Accessibility tree</string>
+    <string name="screen_capture">Screen · Screenshot image</string>
     <string name="screen_finish">Request verification</string>
     <string name="screen_find_experience">Find experience</string>
     <string name="screen_use_experience">Use matching experience</string>
@@ -450,4 +450,16 @@
     <string name="context_read_history">Read archived result</string>
     <string name="details_context_view">Context sent to the model</string>
     <string name="details_context_projection">Full tool records are preserved here. Outdated screens were replaced with reference summaries in model requests; user messages were not trimmed.</string>
+    <string name="cache_hit_summary">Turn cache hit: %1$s · Conversation: %2$s</string>
+    <string name="cache_hit_unavailable">Not reported</string>
+    <string name="cache_hit_partial">%1$s (partial data)</string>
+    <string name="error_response_timeout">The model stopped producing output or the request timed out. Generation has stopped; you can retry.</string>
+    <string name="screen_review_tree">Source: accessibility tree (no screenshot)</string>
+    <string name="screen_review_image">Source: screenshot image input</string>
+    <string name="screen_review_image_unavailable">Image not yet submitted or released from memory; screenshots are not stored in chat history.</string>
+    <string name="screen_review_reply">Actual model reply and tool actions</string>
+    <string name="screen_review_reply_pending">No complete model reply yet</string>
+    <string name="screen_wait_unreadable_reason">The screen still has no readable controls after repeated waits; please check it</string>
+    <string name="screen_takeover_outcome">Your action is needed: %1$s. The result is unconfirmed. Handle the current screen, then return to BEX to continue; do not repeat an already submitted action.</string>
+    <string name="protocol_recovery_exhausted">The model still returned an unreadable call format after correction. These malformed calls were not executed. Earlier tool results are retained, but the final outcome is unconfirmed. Check the current screen before continuing to avoid duplicate submissions.</string>
 </resources>

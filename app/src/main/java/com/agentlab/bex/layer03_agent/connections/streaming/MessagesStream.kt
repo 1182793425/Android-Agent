@@ -60,6 +60,11 @@ internal class MessagesStream(private val progress: ((AiProgress) -> Unit)?) : S
                 val target = message ?: throw AiException(ChatFailure.RESPONSE)
                 val delta = event.getJSONObject("delta")
                 delta.keys().forEach { target.put(it, delta.get(it)) }
+                event.optJSONObject("usage")?.let { latest ->
+                    val usage = target.optJSONObject("usage") ?: JSONObject()
+                    latest.keys().forEach { usage.put(it, latest.get(it)) }
+                    target.put("usage", usage)
+                }
             }
             "message_stop" -> {
                 if (message == null || closed.size != blocks.size) throw AiException(ChatFailure.RESPONSE)
