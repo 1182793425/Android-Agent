@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import com.agentlab.bex.layer05_common.model.UiLanguage
+import com.agentlab.bex.layer06_common.model.UiLanguage
 import java.util.Locale
 
 /** 只切换应用界面语言，不修改手机语言，不重建 Activity 或丢失编辑状态。 */

@@ -5,6 +5,9 @@
     <color name="bex_muted">#A8ADB5</color>
     <color name="bex_border">#454545</color>
     <color name="bex_selected">#3C3C3C</color>
+    <color name="bex_markdown_code">#202226</color>
+    <color name="bex_markdown_quote">#24262A</color>
+    <color name="bex_markdown_diagram">#202328</color>
     <color name="bex_accent">#3776DE</color>
     <color name="bex_on_accent">#FFFFFF</color>
     <color name="bex_error">#FFB4AB</color>

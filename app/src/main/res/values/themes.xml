@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动窗口与 Compose 共享背景，避免内容挂载前出现系统默认白底。 -->
+    <style name="Theme.Bex" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bex_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="Theme.Bex.Launch" parent="Theme.Bex">
+        <item name="android:windowBackground">@drawable/bex_launch_background</item>
+    </style>
+</resources>

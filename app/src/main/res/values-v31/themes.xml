@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 起显式设置系统 SplashScreen，不能只修改旧版 windowBackground。 -->
+    <style name="Theme.Bex.Launch" parent="Theme.Bex">
+        <item name="android:windowBackground">@drawable/bex_launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/bex_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+    </style>
+</resources>

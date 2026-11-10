@@ -1,10 +1,7 @@
 package com.agentlab.bex.layer02_ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.colorResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,6 +43,7 @@ fun BexSidebar(
             state = listState,
             userScrollEnabled = overflowing,
             overscrollEffect = null,
+            verticalArrangement = Arrangement.spacedBy(BexStyle.xs),
             contentPadding = PaddingValues(start = BexStyle.activeInset, end = BexStyle.activeInset, bottom = BexStyle.activeInset),
             content = recent,
         )
@@ -56,20 +54,14 @@ fun BexSidebar(
 }
 
 @Composable
-fun BexSidebarBrand(greeting: String, emoji: String? = null, onLogoClick: () -> Unit) {
+fun BexSidebarBrand(greeting: String, onLogoClick: () -> Unit) {
     val description = androidx.compose.ui.res.stringResource(R.string.sidebar_about)
     val interactions = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(BexStyle.touch).semantics { contentDescription = description }
             .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = onLogoClick),
             contentAlignment = Alignment.Center) {
-            if (!emoji.isNullOrBlank()) {
-                BexText(emoji, style = BexTheme.title, maxLines = 1)
-            } else {
-                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null,
-                    modifier = Modifier.size(BexStyle.control).clip(BexShapes.circle)
-                        .background(colorResource(R.color.ic_launcher_background)))
-            }
+            BexAppLogo(Modifier.size(BexStyle.control))
         }
         Spacer(Modifier.width(BexStyle.md))
         BexText(greeting, Modifier.weight(1f), style = BexTheme.body,
@@ -90,7 +82,7 @@ fun BexSidebarRecent(title: String, time: String?, selected: Boolean, onClick: (
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val colors = BexTheme.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = BexStyle.menuRow).clip(BexShapes.active)
+    Row(Modifier.fillMaxWidth().padding(horizontal = BexStyle.xs).heightIn(min = BexStyle.menuRow).clip(BexShapes.active)
         .background(if (selected || pressed) colors.selected else androidx.compose.ui.graphics.Color.Transparent)
         .semantics { this.selected = selected }
         .combinedClickable(interactionSource = interaction, indication = null, role = Role.Button,

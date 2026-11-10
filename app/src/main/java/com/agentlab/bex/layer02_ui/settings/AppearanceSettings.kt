@@ -16,7 +16,7 @@ import com.agentlab.bex.R
 import com.agentlab.bex.layer01_execution.ExecutionRuntime
 import com.agentlab.bex.layer02_ui.components.*
 import com.agentlab.bex.layer02_ui.failureText
-import com.agentlab.bex.layer05_common.model.*
+import com.agentlab.bex.layer06_common.model.*
 
 private fun resource(key: AppearanceKey): Int = when (key) {
     AppearanceKey.SMALL -> R.dimen.bex_text_small
@@ -82,7 +82,7 @@ private class AppearanceDraft(values: Map<String, Float>, defaults: Map<String, 
     fun reset(defaults: Map<String, Float>) { fields.forEach { (key, field) -> field.text = defaults.getValue(key.token).toString() } }
 }
 
-/** Only visible fields are composed, and each field alone subscribes to its edit state. */
+/** 外观表单只组合可见项；显示模式独立即时保存，不覆盖未提交的参数草稿。 */
 @Composable
 internal fun AppearanceSettings(snapshot: ChatSnapshot, runtime: ExecutionRuntime, active: Boolean, onBack: () -> Unit) {
     val density = LocalDensity.current
@@ -106,6 +106,9 @@ internal fun AppearanceSettings(snapshot: ChatSnapshot, runtime: ExecutionRuntim
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val edited = remember { { invalid = false; saved = false } }
+    val modes = listOf(BexChoice(UiThemeMode.SYSTEM.name, stringResource(R.string.theme_system)),
+        BexChoice(UiThemeMode.LIGHT.name, stringResource(R.string.theme_light)),
+        BexChoice(UiThemeMode.DARK.name, stringResource(R.string.theme_dark)))
     SettingsListFrame(stringResource(R.string.appearance_settings), onBack, scroll, active = active, footer = {
         Row(Modifier.fillMaxWidth().padding(BexStyle.lg), horizontalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
             BexButton({
@@ -120,15 +123,21 @@ internal fun AppearanceSettings(snapshot: ChatSnapshot, runtime: ExecutionRuntim
             }
             BexButton({
                 focus.clearFocus(); keyboard?.hide()
-                runtime.saveAppearance(emptyMap()) { draft.reset(defaults); invalid = false; saved = true }
+                runtime.resetAppearance { draft.reset(defaults); invalid = false; saved = true }
             }, Modifier.weight(1f), enabled = active && !snapshot.savingSettings, selected = true) {
                 BexText(stringResource(R.string.reset_defaults))
             }
         }
     }) {
-        if (invalid) item(key = "invalid", contentType = "status") { BexText(stringResource(R.string.error_appearance), color = BexTheme.colors.error) }
-        if (saved) item(key = "saved", contentType = "status") { BexText(stringResource(R.string.saved_locally), style = BexTheme.caption) }
-        snapshot.failure?.let { failure -> item(key = "failure", contentType = "status") { BexText(stringResource(failureText(failure)), color = BexTheme.colors.error) } }
+        item(key = "display_mode", contentType = "display_mode") {
+            BexDropdown(modes.first { it.id == snapshot.settings.themeMode.name }.label, snapshot.settings.themeMode.name,
+                modes, { saved = false; runtime.selectThemeMode(UiThemeMode.valueOf(it)) },
+                active = active, enabled = active && !snapshot.savingSettings,
+                title = stringResource(R.string.theme_mode), helper = stringResource(R.string.theme_mode_help))
+        }
+        if (invalid) item(key = "invalid", contentType = "status") { BexFormHint(stringResource(R.string.error_appearance), color = BexTheme.colors.error) }
+        if (saved) item(key = "saved", contentType = "status") { BexFormHint(stringResource(R.string.saved_locally)) }
+        snapshot.failure?.let { failure -> item(key = "failure", contentType = "status") { BexFormHint(stringResource(failureText(failure)), color = BexTheme.colors.error) } }
         items(AppearanceKey.entries, key = { it.token }, contentType = { "appearance_parameter" }) { key ->
             AppearanceParameter(key, draft.fields.getValue(key), edited)
         }
@@ -143,10 +152,7 @@ private fun AppearanceParameter(key: AppearanceKey, field: AppearanceField, onEd
         AppearanceUnit.MS -> "ms"
         AppearanceUnit.FRACTION -> "0–1"
     }
-    Column(verticalArrangement = Arrangement.spacedBy(BexStyle.sm)) {
-        BexField(field.text, { field.text = it; onEdited() }, stringResource(label(key)) + " (" + unit + ")",
-            keyboardType = KeyboardType.Decimal)
-        BexText(stringResource(R.string.appearance_allowed_range, key.minimum.toString(), key.maximum.toString()),
-            style = BexTheme.caption, color = BexTheme.colors.muted)
-    }
+    BexField(field.text, { field.text = it; onEdited() }, stringResource(label(key)) + " (" + unit + ")",
+        keyboardType = KeyboardType.Decimal,
+        helper = stringResource(R.string.appearance_allowed_range, key.minimum.toString(), key.maximum.toString()))
 }

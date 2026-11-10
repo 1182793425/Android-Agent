@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.agentlab.bex.layer02_ui.components.BexAppLogo
 import com.agentlab.bex.layer02_ui.components.BexTheme
 import com.agentlab.bex.layer02_ui.components.BexText
 import androidx.compose.runtime.Composable
@@ -24,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.agentlab.bex.R
 
 /** 每次进入空白对话时选一句欢迎语，重组或键盘变化时保持不变。 */
@@ -69,16 +72,14 @@ internal fun ChatWelcome(modifier: Modifier = Modifier) {
         // 使用输入法的最终高度，避免逐帧追逐系统键盘动画；限制上移距离以兼容横屏。
         val keyboardOffset = ((expandedKeyboardHeight - navigationHeight).coerceAtLeast(0) / 2f)
             .coerceAtMost(with(density) { maxHeight.toPx() } * 0.32f)
-        BexText(
-            text = greetings[greetingIndex % greetings.size],
-            modifier = Modifier.graphicsLayer {
+        Column(Modifier.fillMaxWidth().graphicsLayer {
                 translationY = -keyboardOffset * offset.value
                 alpha = opacity.value
-            },
-            style = BexTheme.title,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+            }, horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(BexStyle.lg)) {
+            BexAppLogo()
+            BexText(text = greetings[greetingIndex % greetings.size], style = BexTheme.title,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

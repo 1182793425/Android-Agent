@@ -1,108 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1380 900" role="img" aria-labelledby="title desc">
-  <title id="title">BEX 七层架构图</title>
-  <desc id="desc">UI、定时任务和外部入口提交命令给共享执行层。执行层调度 Agent、Android API 和 SQLite，并把状态快照返回给 UI。</desc>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569" />
-    </marker>
-    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb" />
-    </marker>
-    <style>
-      text { font-family: "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif; fill: #172033; }
-      .title { font-size: 32px; font-weight: 700; }
-      .subtitle { font-size: 16px; fill: #526078; }
-      .section { font-size: 20px; font-weight: 700; }
-      .layer { font-size: 18px; font-weight: 700; }
-      .body { font-size: 14px; fill: #475569; }
-      .small { font-size: 13px; fill: #526078; }
-      .number { font-size: 17px; font-weight: 700; fill: #fff; text-anchor: middle; dominant-baseline: central; }
-      .node { font-size: 15px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
-      .arrow { fill: none; stroke: #475569; stroke-width: 2.5; marker-end: url(#arrow); }
-      .dashed { fill: none; stroke: #2563eb; stroke-width: 2; stroke-dasharray: 7 6; marker-end: url(#arrowBlue); }
-    </style>
-  </defs>
-
-  <rect width="1380" height="900" fill="#fff" />
-  <text x="54" y="62" class="title">BEX · 七层架构</text>
-  <text x="54" y="92" class="subtitle">执行层统一推进任务；UI、定时任务和外部入口都是命令来源。</text>
-  <text x="54" y="140" class="section">职责分层</text>
-  <text x="590" y="140" class="section">入口、执行与状态</text>
-
-  <!-- Numbered responsibility layers -->
-  <g>
-    <rect x="54" y="162" width="472" height="78" rx="15" fill="#e9efff" stroke="#9bb5ff" />
-    <circle cx="86" cy="201" r="21" fill="#3156c9" /><text x="86" y="201" class="number">1</text>
-    <text x="120" y="194" class="layer">执行层</text><text x="120" y="218" class="body">应用入口 · 命令总线 · 任务状态</text>
-
-    <rect x="54" y="254" width="472" height="78" rx="15" fill="#e8f5ff" stroke="#90c9f0" />
-    <circle cx="86" cy="293" r="21" fill="#0879b4" /><text x="86" y="293" class="number">2</text>
-    <text x="120" y="286" class="layer">UI 层</text><text x="120" y="310" class="body">提交命令 · 观察快照 · 显示状态</text>
-
-    <rect x="54" y="346" width="228" height="92" rx="15" fill="#eaf7ef" stroke="#8dcba2" />
-    <circle cx="86" cy="392" r="21" fill="#218348" /><text x="86" y="392" class="number">3</text>
-    <text x="118" y="383" class="layer">Android API</text><text x="118" y="407" class="body">系统能力封装</text>
-    <rect x="298" y="346" width="228" height="92" rx="15" fill="#fff3df" stroke="#efbd67" />
-    <circle cx="330" cy="392" r="21" fill="#bd7610" /><text x="330" y="392" class="number">4</text>
-    <text x="362" y="383" class="layer">Agent 调度</text><text x="362" y="407" class="body">任务分析 · 工具选择</text>
-    <text x="290" y="336" class="small" text-anchor="middle">第 3、4 层平级</text>
-
-    <rect x="54" y="452" width="472" height="78" rx="15" fill="#f2edff" stroke="#b9a3ed" />
-    <circle cx="86" cy="491" r="21" fill="#7450ad" /><text x="86" y="491" class="number">5</text>
-    <text x="120" y="484" class="layer">公共方法层</text><text x="120" y="508" class="body">共享模型 · 通用方法 · 第三方封装</text>
-
-    <rect x="54" y="544" width="472" height="78" rx="15" fill="#fff0f1" stroke="#ecabb0" />
-    <circle cx="86" cy="583" r="21" fill="#b73d4a" /><text x="86" y="583" class="number">6</text>
-    <text x="120" y="576" class="layer">资源层 · app/src/main/res</text><text x="120" y="600" class="body">文字 · 图片 · 媒体 · 多语言</text>
-
-    <rect x="54" y="636" width="472" height="78" rx="15" fill="#eef2f5" stroke="#aab5c1" />
-    <circle cx="86" cy="675" r="21" fill="#465569" /><text x="86" y="675" class="number">7</text>
-    <text x="120" y="668" class="layer">存储层 · SQLite</text><text x="120" y="692" class="body">聊天内容 · 任务来源 · 执行状态</text>
-  </g>
-
-  <!-- Edges behind the nodes -->
-  <g>
-    <path d="M 780 205 H 915" class="arrow" />
-    <path d="M 780 305 H 915" class="arrow" />
-    <path d="M 1080 255 V 280" class="arrow" />
-    <path d="M 1070 355 V 382" class="arrow" />
-    <path d="M 1080 455 V 482" class="arrow" />
-    <path d="M 920 355 H 900 V 570 H 885" class="arrow" />
-    <path d="M 920 355 H 915 V 695 H 885" class="arrow" />
-    <path d="M 1080 355 V 530" class="arrow" />
-    <path d="M 920 205 C 850 155 780 157 700 168" class="dashed" />
-  </g>
-
-  <!-- Entry points and app-scoped dispatcher -->
-  <g>
-    <rect x="590" y="170" width="190" height="70" rx="14" fill="#e8f5ff" stroke="#90c9f0" />
-    <text x="685" y="196" class="node">UI / MainActivity</text><text x="685" y="220" class="small" text-anchor="middle">用户输入 · 观察状态</text>
-    <rect x="590" y="270" width="190" height="70" rx="14" fill="#f8fafc" stroke="#cbd5e1" />
-    <text x="685" y="296" class="node">Worker / Receiver</text><text x="685" y="320" class="small" text-anchor="middle">定时 · 通知 · 外部入口</text>
-    <rect x="920" y="170" width="320" height="85" rx="15" fill="#e9efff" stroke="#9bb5ff" />
-    <text x="1080" y="199" class="node">01 · ExecutionRuntime</text>
-    <text x="1080" y="226" class="small" text-anchor="middle">进程级共享 · 串行命令队列 · 发布状态快照</text>
-
-    <rect x="920" y="285" width="320" height="70" rx="14" fill="#e9efff" stroke="#9bb5ff" />
-    <text x="1080" y="311" class="node">任务：PENDING → RUNNING → 结果</text>
-    <text x="1080" y="335" class="small" text-anchor="middle">来源和状态写入 SQLite</text>
-
-    <rect x="920" y="385" width="150" height="70" rx="14" fill="#fff3df" stroke="#efbd67" />
-    <text x="995" y="412" class="node">04 · Agent</text><text x="995" y="436" class="small" text-anchor="middle">选择处理方式</text>
-    <rect x="1090" y="385" width="220" height="70" rx="14" fill="#eaf7ef" stroke="#8dcba2" />
-    <text x="1200" y="412" class="node">03 · Android API</text><text x="1200" y="436" class="small" text-anchor="middle">显式能力接口</text>
-    <rect x="1090" y="485" width="220" height="70" rx="14" fill="#f8fafc" stroke="#cbd5e1" />
-    <text x="1200" y="520" class="node">Android 系统</text>
-
-    <rect x="590" y="535" width="300" height="70" rx="14" fill="#f2edff" stroke="#b9a3ed" />
-    <text x="740" y="562" class="node">05 · common</text><text x="740" y="586" class="small" text-anchor="middle">输入规则 · 共享数据类型</text>
-    <rect x="590" y="660" width="300" height="70" rx="14" fill="#fff0f1" stroke="#ecabb0" />
-    <text x="740" y="687" class="node">06 · res 资源</text><text x="740" y="711" class="small" text-anchor="middle">界面文字 · 多语言</text>
-    <rect x="930" y="535" width="380" height="70" rx="14" fill="#eef2f5" stroke="#aab5c1" />
-    <text x="1120" y="562" class="node">07 · SQLite 存储</text><text x="1120" y="586" class="small" text-anchor="middle">消息 · 任务来源 · 状态 · 失败摘要</text>
-
-    <rect x="590" y="765" width="720" height="64" rx="14" fill="#f8fafc" stroke="#cbd5e1" />
-    <text x="950" y="793" class="layer" text-anchor="middle">UI 是入口和观察者，不是总线；任何入口都提交明确命令给执行层。</text>
-    <text x="950" y="815" class="small" text-anchor="middle">虚线表示执行层发布快照回 UI；实线表示命令或能力调用。</text>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1100" viewBox="0 0 1560 1100" role="img" aria-labelledby="title desc">
+<title id="title">BEX 源码分层与调用路径</title>
+<desc id="desc">七个编号源码层：01 执行、02 UI、03 Agent、04 工具、05 Android API、06 公共、07 存储。资源目录独立管理；屏幕任务协调位于执行层，原生服务和Shizuku位于Android API层。执行层协调批准、Agent、持久任务和存储，Agent 通过工具注册表调用独立能力，对话适配器按协议组织。</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#526078"/></marker>
+<marker id="return" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#3156c9"/></marker>
+<style>
+text {font-family:"Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;fill:#182338}
+.title {font-size:34px;font-weight:700}.subtitle {font-size:17px;fill:#526078}.section {font-size:21px;font-weight:700}
+.heading {font-size:21px;font-weight:700}.body {font-size:16px;fill:#526078}.small {font-size:14px;fill:#526078}
+.path {font-size:17px;fill:#314762}.number {font-size:18px;font-weight:700;fill:white}
+.edge {fill:none;stroke:#526078;stroke-width:2.4;marker-end:url(#arrow)}.return {fill:none;stroke:#3156c9;stroke-width:2.4;stroke-dasharray:7 6;marker-end:url(#return)}
+</style>
+</defs><rect width="1560" height="1100" fill="#fff"/>
+<text x="40" y="57" class="title" text-anchor="start">BEX · 源码分层与调用路径</text>
+<text x="40" y="88" class="subtitle" text-anchor="start">七个编号源码层 + 独立资源目录；编号与 Kotlin 包名一致，调用关系由明确接口约束。</text>
+<text x="40" y="126" class="section" text-anchor="start">源码职责</text><text x="705" y="126" class="section" text-anchor="start">当前实现的调用路径</text>
+<rect x="40" y="146" width="585" height="89" rx="15" fill="#eaf0ff" stroke="#3156c9"/><circle cx="74" cy="178" r="21" fill="#3156c9"/><text x="74" y="184" class="number" text-anchor="middle">01</text><text x="108" y="176" class="heading" text-anchor="start">执行层</text><text x="108" y="200" class="path" text-anchor="start">layer01_execution/</text><text x="108" y="222" class="small" text-anchor="start">组装 · 设备租约/接管 · 批准 · 检查点/经验</text><rect x="40" y="251" width="585" height="89" rx="15" fill="#e9f6ff" stroke="#0879b4"/><circle cx="74" cy="283" r="21" fill="#0879b4"/><text x="74" y="289" class="number" text-anchor="middle">02</text><text x="108" y="281" class="heading" text-anchor="start">UI 层</text><text x="108" y="305" class="path" text-anchor="start">layer02_ui/</text><text x="108" y="327" class="small" text-anchor="start">聊天 · 设置 · 组件 · 提交操作与显示快照</text><rect x="40" y="356" width="585" height="89" rx="15" fill="#fff4e3" stroke="#b66c10"/><circle cx="74" cy="388" r="21" fill="#b66c10"/><text x="74" y="394" class="number" text-anchor="middle">03</text><text x="108" y="386" class="heading" text-anchor="start">Agent 层</text><text x="108" y="410" class="path" text-anchor="start">layer03_agent/</text><text x="108" y="432" class="small" text-anchor="start">Agent Loop · 协议适配 · 临时视觉输入</text><rect x="40" y="461" width="585" height="89" rx="15" fill="#e8f8f2" stroke="#168167"/><circle cx="74" cy="493" r="21" fill="#168167"/><text x="74" y="499" class="number" text-anchor="middle">04</text><text x="108" y="491" class="heading" text-anchor="start">工具层</text><text x="108" y="515" class="path" text-anchor="start">layer04_agent_tools/</text><text x="108" y="537" class="small" text-anchor="start">MCP / Function Call / Skill · 注册与执行</text><rect x="40" y="566" width="585" height="89" rx="15" fill="#edf7e9" stroke="#438333"/><circle cx="74" cy="598" r="21" fill="#438333"/><text x="74" y="604" class="number" text-anchor="middle">05</text><text x="108" y="596" class="heading" text-anchor="start">Android API 层</text><text x="108" y="620" class="path" text-anchor="start">layer05_androidapi/</text><text x="108" y="642" class="small" text-anchor="start">应用 UID Shell · 系统能力与权限边界</text><rect x="40" y="671" width="585" height="89" rx="15" fill="#f2ecff" stroke="#7850ad"/><circle cx="74" cy="703" r="21" fill="#7850ad"/><text x="74" y="709" class="number" text-anchor="middle">06</text><text x="108" y="701" class="heading" text-anchor="start">公共层</text><text x="108" y="725" class="path" text-anchor="start">layer06_common/</text><text x="108" y="747" class="small" text-anchor="start">公共模型 · 通用方法 · 网络与外部库封装</text><rect x="40" y="776" width="585" height="89" rx="15" fill="#eef2f6" stroke="#4c5c70"/><circle cx="74" cy="808" r="21" fill="#4c5c70"/><text x="74" y="814" class="number" text-anchor="middle">07</text><text x="108" y="806" class="heading" text-anchor="start">存储层</text><text x="108" y="830" class="path" text-anchor="start">layer07_storage/</text><text x="108" y="852" class="small" text-anchor="start">SQLite 会话与证据 · Keystore 加密设置</text><rect x="40" y="905" width="585" height="112" rx="15" fill="#fff1f3" stroke="#d6a0aa"/><text x="62" y="935" class="heading" text-anchor="start">独立资源目录 · 不占源码层编号</text><text x="62" y="965" class="body" text-anchor="start">language/cn.xml、en.xml：界面文案源</text><text x="62" y="990" class="body" text-anchor="start">res/：图标、颜色、尺寸与动画资源</text><path d="M1125 215V270" class="edge"/><path d="M1125 350V405" class="edge"/>
+<path d="M1125 475V515H880V555" class="edge"/><path d="M1125 515H1315V555" class="edge"/>
+<path d="M880 675V715" class="edge"/><path d="M1315 690V770" class="edge"/>
+<path d="M1315 845V900" class="edge"/><path d="M915 310H675V892H705" class="edge"/>
+<path d="M1335 310H1530V180H1335" class="return"/><rect x="915" y="145" width="420" height="70" rx="15" fill="#e9f6ff" stroke="#90c9f0"/><text x="1125" y="175" class="heading" text-anchor="middle">02 · BexApp / ChatScreen</text><text x="1125" y="198" class="body" text-anchor="middle">用户操作与状态展示</text><rect x="915" y="270" width="420" height="80" rx="15" fill="#eaf0ff" stroke="#9bb5ff"/><text x="1125" y="301" class="heading" text-anchor="middle">01 · ExecutionRuntime</text><text x="1125" y="326" class="body" text-anchor="middle">由 BexApplication 组装，协调执行与存储</text><rect x="915" y="405" width="420" height="70" rx="15" fill="#fff4e3" stroke="#efbd67"/><text x="1125" y="435" class="heading" text-anchor="middle">03 · AgentGateway</text><text x="1125" y="458" class="small" text-anchor="middle">模型请求 → 工具调用 → 回传结果 → 继续生成</text><rect x="705" y="555" width="350" height="120" rx="15" fill="#fff4e3" stroke="#efbd67"/><text x="880" y="586" class="heading" text-anchor="middle">03 · 对话协议适配</text><text x="880" y="618" class="body" text-anchor="middle">Chat Completions / Responses</text><text x="880" y="646" class="body" text-anchor="middle">Anthropic Messages</text><rect x="1120" y="555" width="390" height="135" rx="15" fill="#e8f8f2" stroke="#83cdb5"/><text x="1315" y="586" class="heading" text-anchor="middle">04 · ToolRegistry</text><text x="1315" y="616" class="body" text-anchor="middle">Function Call · MCP · Skill</text><text x="1315" y="643" class="small" text-anchor="middle">WebSearch / Shell / 技能管理</text><text x="1315" y="667" class="small" text-anchor="middle">文本技能 / MCP 服务 · 统一超时与释放</text><rect x="705" y="715" width="350" height="68" rx="15" fill="#f7f9fc" stroke="#cbd5e1"/><text x="880" y="744" class="heading" text-anchor="middle">对应协议的模型 API</text><text x="880" y="767" class="small" text-anchor="middle">服务地址与密钥来自连接配置</text><rect x="1120" y="770" width="390" height="75" rx="15" fill="#edf7e9" stroke="#9ac78c"/><text x="1315" y="800" class="heading" text-anchor="middle">05 · Android API 封装</text><text x="1315" y="827" class="small" text-anchor="middle">文件 / 内容 / 通知 / 系统调度 API</text><rect x="1120" y="900" width="390" height="60" rx="15" fill="#f7f9fc" stroke="#cbd5e1"/><text x="1315" y="936" class="body" text-anchor="middle">Android 系统 · 应用权限边界</text><rect x="705" y="850" width="350" height="84" rx="15" fill="#eef2f6" stroke="#aab5c1"/><text x="880" y="880" class="heading" text-anchor="middle">07 · 存储</text><text x="880" y="906" class="body" text-anchor="middle">SQLite 会话 / 加密设置与任务记录</text><text x="1142" y="248" class="small" text-anchor="start">提交操作</text><text x="1142" y="382" class="small" text-anchor="start">调用 Agent</text><text x="1405" y="246" class="small" text-anchor="middle">状态快照</text><text x="880" y="501" class="small" text-anchor="middle">规范历史与工具定义</text><text x="1315" y="501" class="small" text-anchor="middle">发现与执行能力</text><text x="1330" y="739" class="small" text-anchor="start">需要系统操作时</text><text x="715" y="833" class="small" text-anchor="start">执行层读写配置与会话</text><rect x="705" y="990" width="805" height="67" rx="15" fill="#f7f9fc" stroke="#cbd5e1"/><text x="725" y="1016" class="body" text-anchor="start">实线：调用或数据提交；虚线：执行层发布状态快照。</text><text x="725" y="1042" class="small" text-anchor="start">06 公共模型与网络封装支持各层；网页与 MCP 的服务适配位于各能力 src/。</text></svg>

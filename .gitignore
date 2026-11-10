@@ -16,6 +16,7 @@ captures/
 
 # Generated Android artifacts
 *.apk
+*.apk.idsig
 *.aab
 *.ap_
 *.dex
