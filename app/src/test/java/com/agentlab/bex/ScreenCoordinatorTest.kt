@@ -249,7 +249,7 @@ class ScreenCoordinatorTest {
         val store = Store()
         val screen = ScreenCoordinator(Platform(), store, Dispatchers.Unconfined)
         var returns = 0
-        screen.onReturnToApp = { returns++ }
+        screen.onReturnToApp = { _, _ -> returns++ }
         val taskId = JSONObject(screen.begin("a", "turn-a", "fill", "sample.app", false)).getString("task")
         screen.finish("a", "done")
         assertEquals(0, returns)
@@ -265,7 +265,7 @@ class ScreenCoordinatorTest {
     fun takeoverDoesNotAutomaticallyReturnToApp() = runBlocking {
         val screen = ScreenCoordinator(Platform(), Store(), Dispatchers.Unconfined)
         var returns = 0
-        screen.onReturnToApp = { returns++ }
+        screen.onReturnToApp = { _, _ -> returns++ }
         screen.begin("a", "turn-a", "fill", "sample.app", false)
         screen.pause()
         screen.abortTurn("a", "turn-a")

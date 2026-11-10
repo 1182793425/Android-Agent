@@ -1,6 +1,9 @@
 package com.agentlab.bex.layer01_execution
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.*
 import androidx.savedstate.*
@@ -32,6 +35,10 @@ class ScreenOverlayController(private val runtime: ExecutionRuntime) {
     }
 
     private var controls: AutoCloseable? = null
+    private var controlsTaskId: String? = null
+    private var resultWindow: AutoCloseable? = null
+    /** 截图期间把接管浮层画成透明，避免边框和胶囊被送进模型输入。 */
+    private val captureHidden = mutableStateOf(false)
 
     private fun window(bottom: Boolean, perimeter: Boolean = false, content: @Composable (List<Float>?) -> Unit): AutoCloseable {
         val service =
@@ -86,11 +93,46 @@ class ScreenOverlayController(private val runtime: ExecutionRuntime) {
     }
 
     fun controls(task: ScreenTaskState?) {
-        runCatching { controls?.close() }
-        controls = null
-        if (task?.phase != ScreenTaskPhase.RUNNING || ScreenAccessibilityService.active == null) return
-        controls = window(false, perimeter = true) { corners ->
-            com.agentlab.bex.layer02_ui.chat.ScreenOperationBorder(corners)
+        val running = task?.takeIf { it.phase == ScreenTaskPhase.RUNNING }
+        if (running == null) {
+            runCatching { controls?.close() }
+            controls = null
+            controlsTaskId = null
+            return
         }
+        // 同一任务的步骤变化只更新胶囊文字，不重建浮层窗口。
+        if (controls != null && controlsTaskId == running.id) return
+        runCatching { controls?.close() }
+        controlsTaskId = running.id
+        controls = runCatching {
+            window(false, perimeter = true) {
+                // 步骤由协作器单独发布，订阅状态即可，不需要重建窗口。
+                val current by runtime.screen.state.collectAsState()
+                com.agentlab.bex.layer02_ui.chat.ScreenTakeoverOverlay(current, it, visible = !captureHidden.value)
+            }
+        }.onFailure {
+            ExecutionLog.record(running.conversation, stage = "screen-overlay", outcome = "FAILED", error = it)
+        }.getOrNull()
+    }
+
+    /** 截图窗口期隐藏接管浮层的绘制，不改动任务与窗口生命周期。 */
+    fun capture(hidden: Boolean) {
+        captureHidden.value = hidden
+    }
+
+    /** 任务收尾的结果卡片；payload 为空表示关闭当前卡片。 */
+    fun result(notice: ScreenResultNotice?): AutoCloseable? {
+        runCatching { resultWindow?.close() }
+        resultWindow = null
+        if (notice == null) return null
+        resultWindow = window(true) {
+            com.agentlab.bex.layer02_ui.chat.ScreenResultCard(
+                notice,
+                onReturnToApp = { runtime.screen.dismissResult(true) },
+                onDismiss = { runtime.screen.dismissResult(false) },
+                modifier = Modifier.fillMaxWidth().padding(BexStyle.lg),
+            )
+        }
+        return resultWindow
     }
 }

@@ -97,6 +97,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         trace = ConversationTraceJson.read(item.optJSONArray("trace")),
         systemPrompt = item.optJSONArray("systemPrompt")?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty(),
         durationMs = if (item.has("durationMs") && !item.isNull("durationMs")) item.optLong("durationMs").coerceAtLeast(0) else null,
+        approvals = ApprovalJson.read(item.optJSONArray("approvals")),
     )
     private fun encode(message: ChatMessage): JSONObject = JSONObject().put("id", message.id).put("role", message.role.name)
         .put("cacheUsage", JSONObject().put("inputTokens", message.cacheUsage.inputTokens)
@@ -107,6 +108,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "bex_conversatio
         .put("reasoningText", message.reasoningText ?: "").put("requestedModel", message.requestedModel ?: "")
         .put("toolExecutions", ToolExecutionJson.write(message.toolExecutions.map { if(message.delivery != MessageDelivery.COMPLETE && it.active) it.copy(phase = ToolExecutionPhase.CANCELLED) else it }))
         .put("systemPrompt", JSONArray(message.systemPrompt)).put("trace", ConversationTraceJson.write(message.trace)).put("durationMs", message.durationMs)
+        .put("approvals", ApprovalJson.write(message.approvals))
 
     private fun writeMessage(db: SQLiteDatabase, conversationId: String, position: Int, item: JSONObject) {
         val id = item.getString("id")

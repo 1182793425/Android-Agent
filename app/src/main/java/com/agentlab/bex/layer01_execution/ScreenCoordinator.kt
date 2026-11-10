@@ -8,6 +8,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.*
 
+/** 结果卡片正文上限：超过这个长度回对话页阅读，不在浮层里截断长答案。 */
+private const val RESULT_SUMMARY_LIMIT = 400
+
+/** 界面稳定等待上限：覆盖带广告或跳转的慢应用，同时避免工具调用被无限拖长。 */
+private const val MAX_SETTLE_MS = 8_000L
+
 /** 一个设备只有一个屏幕任务；普通会话和不占屏幕的能力仍独立并行。 */
 class ScreenCoordinator(
     private val platform: ScreenPlatform,
@@ -33,8 +39,13 @@ class ScreenCoordinator(
     private val lock = Mutex()
     private val mutable = MutableStateFlow<ScreenTaskState?>(null)
     val state = mutable.asStateFlow()
+    /** 任务收尾的浮层结果；为空表示没有正在展示的结果卡片。 */
+    private val resultNotices = MutableStateFlow<ScreenResultNotice?>(null)
+    val resultNotice = resultNotices.asStateFlow()
     private var observation: ScreenObservation? = null
     private var nextObservationNanos = 0L
+    /** 设置页可调的“操作后等待”，缺省沿用构造参数（测试传 0）。 */
+    var settleMillis: () -> Long = { loadDelayMillis }
     private var unreadableWaits = 0
     private var nodeFailures = 0
     private var requireVisualAction = false
@@ -55,11 +66,33 @@ class ScreenCoordinator(
         humanJobs.clear()
     }
 
+    /** 胶囊只展示当前步骤：不落盘、不写审计、不重发通知。 */
+    private fun publishStep(step: String) {
+        val task = mutable.value ?: return
+        if (task.phase != ScreenTaskPhase.RUNNING || task.step == step) return
+        mutable.value = task.copy(step = step)
+    }
+
+    private fun stepOf(kind: String): String = when (kind) {
+        "click" -> "click"
+        "long_click" -> "long_click"
+        "set_text" -> "set_text"
+        "scroll_forward", "scroll_backward" -> "scroll"
+        "swipe" -> "swipe"
+        "tap" -> "tap"
+        "back" -> "back"
+        else -> ""
+    }
+
     private var lastHumanDecision = ""
     private var lastHumanTime = 0L
     var onStop: (String, String) -> Unit = { _, _ -> }
     var onControls: (ScreenTaskState?) -> Unit = {}
-    var onReturnToApp: suspend (ScreenTaskState) -> Unit = {}
+    var onResult: (ScreenResultNotice?) -> Unit = {}
+    /** 截图期间隐藏接管浮层，边框与胶囊不能进入模型输入。 */
+    var onCapture: (Boolean) -> Unit = {}
+    /** 第二个参数表示用户主动要求返回，自动收尾为 false。 */
+    var onReturnToApp: suspend (ScreenTaskState, Boolean) -> Unit = { _, _ -> }
     var takeoverMessage: (String) -> String = { it }
     var unreadableWaitReason: () -> String = { "SCREEN_UNCHANGED_WITHOUT_READABLE_CONTENT" }
 
@@ -272,7 +305,10 @@ class ScreenCoordinator(
                 nextObservationNanos = 0L
                 observation = null
                 platform.invalidate()
-                mutable.value = task
+                val started = task.copy(step = "open_app")
+                resultNotices.value = null
+                onResult(null)
+                mutable.value = started
                 deadlineJob?.cancel()
                 deadlineJob =
                     scope.launch {
@@ -289,7 +325,7 @@ class ScreenCoordinator(
                                 onStop(current.conversation, ownerTurn.orEmpty())
                         }
                     }
-                onControls(task)
+                onControls(started)
                 JSONObject()
                     .put("task", task.id)
                     .put("status", "RUNNING")
@@ -323,6 +359,8 @@ class ScreenCoordinator(
             }
         return task
     }
+
+    private fun settleWindow(): Long = settleMillis().coerceIn(0, MAX_SETTLE_MS)
 
     private fun scoped(task: ScreenTaskState, result: ScreenObservation) {
         check(result.packageName in task.packages) { "FOREGROUND_OUTSIDE_TASK_SCOPE" }
@@ -358,7 +396,7 @@ class ScreenCoordinator(
     /** 等待页面过渡后读取，最多额外等待一秒；不要求广告、时钟等整屏内容静止。 */
     private suspend fun observeLoaded(task: ScreenTaskState): ScreenObservation {
         val remaining = ((nextObservationNanos - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
-        if (remaining > 0) delay(remaining.coerceAtMost(700))
+        if (remaining > 0) delay(remaining.coerceAtMost(settleWindow()))
         val deadline = System.nanoTime() + 1_000_000_000L
         while (true) {
             check(requireTask(task.conversation).id == task.id) { "SCREEN_TASK_CHANGED" }
@@ -385,7 +423,7 @@ class ScreenCoordinator(
         requireVisualAction = requireVisualAction || nodeFailures >= 2 || JSONObject(seen.json).optBoolean("truncated")
         observation = null
         platform.invalidate()
-        nextObservationNanos = System.nanoTime() + loadDelayMillis.coerceIn(0, 700) * 1_000_000
+        nextObservationNanos = System.nanoTime() + settleWindow() * 1_000_000
         val output = JSONObject().put("error", code).put("failed", true).put("verified", false)
             .put("action_executed", false).put("operation_may_have_executed", false)
             .put("recovery_strategy", if (requireVisualAction) "SCREENSHOT" else "REOBSERVE_AFTER_LOAD")
@@ -406,6 +444,7 @@ class ScreenCoordinator(
         withContext(dispatcher) {
             lock.withLock {
                 val task = requireTask(conversation)
+                publishStep("observe_screen")
                 observation = null
                 val result = try {
                     observeLoaded(task)
@@ -440,7 +479,18 @@ class ScreenCoordinator(
                 val seen = checkNotNull(this@ScreenCoordinator.observation) { "OBSERVE_FIRST" }
                 scoped(task, seen)
                 check(seen.id == observation) { "STALE_OBSERVATION" }
-                platform.screenshot(observation)
+                publishStep("capture_screen")
+                // 刚做完动作时同样先等界面稳定，避免截到过渡中的画面。
+                val remaining = ((nextObservationNanos - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
+                if (remaining > 0) delay(remaining.coerceAtMost(settleWindow()))
+                onCapture(true)
+                try {
+                    // 留出至少两帧让浮层完成重绘，再抓取屏幕。
+                    delay(64)
+                    platform.screenshot(observation)
+                } finally {
+                    onCapture(false)
+                }
             }
         }
 
@@ -455,6 +505,7 @@ class ScreenCoordinator(
                 val seen = checkNotNull(this@ScreenCoordinator.observation) { "OBSERVE_FIRST" }
                 scoped(task, seen)
                 check(seen.id == observation) { "STALE_OBSERVATION" }
+                publishStep(stepOf(action.kind))
                 val nodes = JSONObject(seen.json).getJSONArray("nodes")
                 val target =
                     (0 until nodes.length())
@@ -537,7 +588,7 @@ class ScreenCoordinator(
             val json = JSONObject(result)
             if (json.optBoolean("accepted")) {
                 unreadableWaits = 0
-                nextObservationNanos = System.nanoTime() + loadDelayMillis.coerceIn(0, 700) * 1_000_000
+                nextObservationNanos = System.nanoTime() + settleWindow() * 1_000_000
             }
             event(
                 next,
@@ -614,6 +665,7 @@ class ScreenCoordinator(
     ): String =
         withContext(dispatcher) {
             require(timeout in 250..20_000 && text.length <= 160)
+            publishStep("wait")
             val before = checkNotNull(this@ScreenCoordinator.observation) { "OBSERVE_FIRST" }
             check(before.id == observation) { "STALE_OBSERVATION" }
             val deadline = (System.nanoTime() / 1_000_000) + timeout
@@ -716,6 +768,7 @@ class ScreenCoordinator(
             lock.withLock {
                 val task = requireTask(conversation, false)
                 require(summary.length <= 2000)
+                publishStep("finish")
                 records.put(
                     "screen-tasks",
                     task.id,
@@ -783,6 +836,8 @@ class ScreenCoordinator(
         actionJob?.cancel()
         // 先撤销租约，再通知对话取消，避免双方停止回调重入。
         mutable.value = null
+        resultNotices.value = null
+        onResult(null)
         observation = null
         demonstrating = false
         platform.invalidate()
@@ -872,7 +927,7 @@ class ScreenCoordinator(
         }
     }
 
-    suspend fun settle(conversation: String, turn: String) =
+    suspend fun settle(conversation: String, turn: String, reply: String? = null) =
         withContext(dispatcher) {
             val task = mutable.value ?: return@withContext
             if (task.conversation == conversation && ownerTurn == turn) {
@@ -893,7 +948,7 @@ class ScreenCoordinator(
             ) {
                 observation = null
                 platform.invalidate()
-                mutable.value = task.copy(phase = ScreenTaskPhase.AWAITING_CONFIRMATION)
+                mutable.value = task.copy(phase = ScreenTaskPhase.AWAITING_CONFIRMATION, step = "")
                 deadlineJob?.cancel()
                 cancelHumanSamples()
                 onControls(null)
@@ -901,20 +956,52 @@ class ScreenCoordinator(
                     // finish 已保存摘要，收尾不覆盖它。
                     if (task.phase == ScreenTaskPhase.RUNNING) saveCurrent()
                 } finally {
-                    returnToApp(task, turn)
+                    // 短结论停在目标应用上方给结果卡片；长答复或空答复回对话页阅读。
+                    val notice = resultFor(task, reply)
+                    if (notice == null) returnToApp(task, turn) else {
+                        resultNotices.value = notice
+                        onResult(notice)
+                        ExecutionLog.record(conversation, turn, "screen-result", "SHOWN")
+                    }
                 }
             }
         }
 
-    private suspend fun returnToApp(task: ScreenTaskState, turn: String) {
-        // 旧轮次落盘迟到时，新任务可能已经接替，不能切走新任务的前台应用。
-        if (mutable.value?.let { it.id != task.id } == true) return
-        try {
-            onReturnToApp(task)
+    private fun resultFor(task: ScreenTaskState, reply: String?): ScreenResultNotice? {
+        val text = reply?.trim().orEmpty()
+        if (text.isEmpty() || text.length > RESULT_SUMMARY_LIMIT) return null
+        return ScreenResultNotice(task.conversation, task.id, task.phase == ScreenTaskPhase.AWAITING_CONFIRMATION, text)
+    }
+
+    /** 结果卡片两个按钮的落点：返回 BEX 才切前台，点“知道了”留在当前应用。 */
+    fun dismissResult(requestReturn: Boolean) {
+        val notice = resultNotices.value ?: return
+        val task = mutable.value?.takeIf { it.id == notice.taskId }
+        resultNotices.value = null
+        if (!requestReturn || task == null) {
+            onResult(null)
+            return
+        }
+        scope.launch {
+            // 卡片先留在屏幕上再发起跳转：窗口可见时启动成功率更高，失败也能让用户重试。
+            if (returnToApp(task, ownerTurn.orEmpty(), userInitiated = true)) onResult(null) else {
+                resultNotices.value = notice
+                onResult(notice)
+            }
+        }
+    }
+
+    /** 返回是否真正发起；用户主动返回时不受旧轮次与新任务接替的限制。 */
+    private suspend fun returnToApp(task: ScreenTaskState, turn: String, userInitiated: Boolean = false): Boolean {
+        if (!userInitiated && mutable.value?.let { it.id != task.id } == true) return false
+        return try {
+            onReturnToApp(task, userInitiated)
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             ExecutionLog.record(task.conversation, turn, "screen-return", "FAILED", e)
+            false
         }
     }
 

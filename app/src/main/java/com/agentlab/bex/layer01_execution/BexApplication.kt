@@ -168,7 +168,7 @@ class BexApplication : Application() {
                 path
             }
         }) { conversation -> runtime.state.value.let { it.settings.forConversation(requireNotNull(it.conversations.firstOrNull { chat -> chat.id == conversation }) { "CONVERSATION_NOT_FOUND" }) } }
-        tasks.onTurnSettled = screen::settle
+        tasks.onTurnSettled = { conversation, turn -> screen.settle(conversation, turn) }
         runtime.bindScreen(screen)
         fun screenStrings(): android.content.Context {
             val config = android.content.res.Configuration(resources.configuration)
@@ -177,10 +177,18 @@ class BexApplication : Application() {
         }
         screen.unreadableWaitReason = { screenStrings().getString(com.agentlab.bex.R.string.screen_wait_unreadable_reason) }
         screen.takeoverMessage = { reason -> screenStrings().getString(com.agentlab.bex.R.string.screen_takeover_outcome, reason) }
-        screen.onReturnToApp = { task -> appLauncher.returnToBex(task.packages) }
+        screen.onReturnToApp = { task, userInitiated -> appLauncher.returnToBex(task.packages, userInitiated) }
+        // 界面稳定等待来自设置，改动后下一次动作即生效。
+        screen.settleMillis = { runtime.state.value.settings.screenSettleMs.toLong() }
         screen.onStop = { conversation, turn -> tasks.interruptRunning(turn); runtime.stopScreenOwner(conversation, turn) }
         val overlayController = ScreenOverlayController(runtime)
         runtime.approvalOverlay = overlayController::approval
+        screen.onResult = { notice ->
+            runCatching { overlayController.result(notice) }.onFailure {
+                com.agentlab.bex.layer06_common.model.ExecutionLog.record(notice?.conversation, stage = "screen-result-overlay", outcome = "FAILED", error = it)
+            }
+        }
+        screen.onCapture = { hidden -> runCatching { overlayController.capture(hidden) } }
         val controlNotifications = com.agentlab.bex.layer05_androidapi.screen.ScreenControlNotifications(this)
         screen.onControls = { task ->
             runCatching { overlayController.controls(task) }.onFailure { com.agentlab.bex.layer06_common.model.ExecutionLog.record(task?.conversation, stage="screen-overlay", outcome="FAILED", error=it) }

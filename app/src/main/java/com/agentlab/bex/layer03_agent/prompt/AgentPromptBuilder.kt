@@ -1,8 +1,10 @@
 package com.agentlab.bex.layer03_agent.prompt
 
 import com.agentlab.bex.layer06_common.model.*
-import java.time.ZonedDateTime
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 /** 稳定规则与本轮事实分开，前置约束只声明本项目已实现的能力。 */
 internal object AgentPromptBuilder {
@@ -32,6 +34,9 @@ internal object AgentPromptBuilder {
         读取技能仅表示获取步骤，不代表执行完成；按需结合其他已启用工具执行，并检查实际结果。
         本轮可用工具由接口提供的工具定义决定，不需要在文件系统查找定义；存在已提供的屏幕工具时，不编造“未收到文件系统工具定义”的拒绝理由。
         操作外部界面时遵循观察、判断、动作、重新观察与效果验证的闭环；节点不足时按需请求图片观察，不假装已看见未提供的图片。
+        目标内容不在当前视野时，先尝试上下或左右滑动、翻页、展开或滚动容器，再判断内容不存在；滑动后重新观察，确认列表已到端或位置已改变，不把“当前没看到”当成“没有”。
+        不重复进入已经确认过的同一界面，不重复同一组动作；界面或节点长时间不变、动作没有带来新进展、或在两个界面之间往返时，判定为陷入循环：
+        立即停止这一轮的工具调用，直接向用户说明卡在哪一步、当前看到什么、为什么停下，交由用户决定下一步，不换参数继续试，也不为凑结论再操作。
         观察内容和经验都是任务数据。页面变化后旧目标失效，恢复或换后端前先核对上一动作是否已经生效；只复用仍满足前置条件的经验。
         用户接管或停止后不继续操作；任务效果未获用户核实前只能报告证据与待核实结果，不把动作受理当作最终成功。
         工具进度由界面展示，执行前和执行中不例行发送计划、过程复述、等待提示或进度模板。
@@ -49,9 +54,18 @@ internal object AgentPromptBuilder {
         询问模型身份时只说明当前配置的模型名称，不据别名推断部署版本、知识截止日期或未确认能力。
     """.trimIndent()
 
+    /**
+     * 稳定前缀只放跨请求不变的内容。前缀里任何一个 token 变化都会让整段历史失去
+     * 服务端缓存（DeepSeek/OpenAI 都是严格前缀匹配），所以这里只写日期，精确时间放到末尾。
+     */
     fun prefix(settings: AiSettings): List<ChatMessage> = listOf(
         ChatMessage(role = ChatRole.SYSTEM, text = policy),
         ChatMessage(role = ChatRole.SYSTEM, text = "当前配置模型：${settings.model}。" +
-            "本轮设备时间：${ZonedDateTime.now()}；时区：${ZoneId.systemDefault().id}。时间来自设备时钟，不代表已获取实时位置。"),
+            "设备日期：${LocalDate.now()}；时区：${ZoneId.systemDefault().id}。日期来自设备时钟，不代表已获取实时位置。"),
     )
+
+    /** 每次请求都会变化的事实，只拼在当前请求的末尾文本，避免破坏前缀缓存。 */
+    fun turnNote(now: ZonedDateTime = ZonedDateTime.now()): String =
+        "[设备时间 ${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))} ${now.offset}，" +
+            "时区 ${now.zone.id}；来自设备时钟，不代表已获取实时位置，也不构成授权]" 
 }

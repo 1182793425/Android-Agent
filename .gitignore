@@ -36,3 +36,6 @@ google-services.json
 # OS files
 .DS_Store
 Thumbs.db
+
+# WorkBuddy workspace memory
+.workbuddy/
