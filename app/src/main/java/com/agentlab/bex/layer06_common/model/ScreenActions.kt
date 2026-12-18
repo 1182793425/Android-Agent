@@ -111,6 +111,16 @@ data class ScreenTaskState(
     val demonstrationSuspended: Boolean = false,
     val steps: Int = 0,
     val startedAt: Long = System.currentTimeMillis(),
+    /** 当前步骤的展示键，只驱动浮层胶囊文字，不写数据库也不参与审计。 */
+    val step: String = "",
+)
+
+/** 屏幕任务收尾时给用户的浮层结果；正文是模型最终答复的节选。 */
+data class ScreenResultNotice(
+    val conversation: String,
+    val taskId: String,
+    val succeeded: Boolean,
+    val summary: String,
 )
 
 /** 将真实发起轮次随协程传入执行层，等待锁或IO后仍能重新核对归属。 */

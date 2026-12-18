@@ -53,13 +53,13 @@ class AiSettingsStorage(context: Context) {
                     item.optString("anthropicVersion", "2023-06-01"), item.optString("logoKey"), item.optString("reasoningOn"), item.optString("reasoningOff"))
             }
             val appearance = json.optJSONObject("appearance") ?: JSONObject()
-            return CapabilitySettingsJson.read(json, AiSettings(language = UiLanguage.valueOf(json.optString("language", "CN")),
+            return seeded(CapabilitySettingsJson.read(json, AiSettings(language = UiLanguage.valueOf(json.optString("language", "CN")),
                 themeMode = runCatching { UiThemeMode.valueOf(json.optString("themeMode", "SYSTEM")) }.getOrDefault(UiThemeMode.SYSTEM),
                 thinking = ThinkingEffort.valueOf(json.optString("thinking", "OFF")),
                 appearance = appearance.keys().asSequence().associateWith { appearance.getDouble(it).toFloat() },
                 catalogs = loadCatalogs(json, profiles),
                 webSearchAndReadEnabled = json.optBoolean("webSearchAndReadEnabled", false))
-                .selectProfile(profiles, json.optString("selectedProfileId")))
+                .selectProfile(profiles, json.optString("selectedProfileId"))))
         }
         val secret = prefs.getString("secret", null)?.let {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -76,7 +76,20 @@ class AiSettingsStorage(context: Context) {
             ModelProfile(name = id, providerId = provider, baseUrl = "https://api.deepseek.com", apiKey = secret,
                 model = id, dialect = ReasoningDialect.DEEPSEEK)
         }
-        return AiSettings(thinking = thinking, language = language, themeMode = startupThemeMode()).selectProfile(profiles, profiles.firstOrNull()?.id)
+        return seeded(AiSettings(thinking = thinking, language = language, themeMode = startupThemeMode())
+            .selectProfile(profiles, profiles.firstOrNull()?.id))
+    }
+    /**
+     * 首次读取设置时把内置 DeepSeek 连接与搜索来源并入用户配置，立即加密落盘并记录标记。
+     * 只执行一次；之后用户改名、换 Key 或删除都不会被重新注入。
+     */
+    private fun seeded(settings: AiSettings): AiSettings {
+        if (prefs.getBoolean("builtin_seeded", false)) return settings
+        val next = BuiltInDeepSeek.seed(settings)
+        val persisted = if (next == settings) true else runCatching { save(next) }.isSuccess
+        // 只有成功写入才记标记；失败时下次启动再试，避免内存有密钥但磁盘没有。
+        if (persisted) prefs.edit().putBoolean("builtin_seeded", true).apply()
+        return next
     }
     fun save(settings: AiSettings) {
         val profiles = JSONArray()

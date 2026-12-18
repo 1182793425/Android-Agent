@@ -54,7 +54,7 @@ fun ChatScreen(
     onApprovalMode: (ApprovalMode) -> Unit, onReviewer: (String) -> Unit,
     onWebSearch: (Boolean) -> Unit,
     onStop: () -> Unit,
-    onResolveConfirmation: (String, String?) -> Unit,
+    onResolveConfirmation: (String, ConfirmationResolution) -> Unit,
     onDetails: () -> Unit,
     onSources: (ChatMessage) -> Unit,
     interactive: Boolean = true,
@@ -174,6 +174,9 @@ fun ChatScreen(
                                 BexIcon(R.drawable.ic_minus, stringResource(R.string.attachment_remove))
                             }
                         }
+                        CacheUsageBar(messages, liveState, conversationId, Modifier.align(Alignment.CenterHorizontally)
+                            .widthIn(max = BexStyle.contentMax).fillMaxWidth()
+                            .padding(horizontal = BexStyle.lg))
                         val confirmation = snapshot.confirmations[conversationId]
                         if (confirmation != null) ActionConfirmationInput(confirmation, interactive, onResolveConfirmation,
                             Modifier.align(Alignment.CenterHorizontally).widthIn(max = BexStyle.contentMax)

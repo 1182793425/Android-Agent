@@ -29,6 +29,12 @@ internal object CapabilitySettingsJson {
                 sources, web?.optString("selectedId")?.takeIf { id -> sources.any { it.id == id } } ?: sources.firstOrNull()?.id),
             approvalModes = json.optJSONObject("approvalModes")?.let { modes -> modes.keys().asSequence().mapNotNull { id -> runCatching { id to ApprovalMode.valueOf(modes.getString(id)) }.getOrNull() }.toMap() }.orEmpty(),
             approvalReviewers = json.optJSONObject("approvalReviewers")?.let { reviewers -> reviewers.keys().asSequence().associateWith { reviewers.optString(it) } }.orEmpty(),
+            approvalGrants = json.optJSONObject("approvalGrants")?.let { grants ->
+                grants.keys().asSequence().mapNotNull { id ->
+                    val list = grants.optJSONArray(id) ?: return@mapNotNull null
+                    id to (0 until list.length()).mapNotNull { runCatching { list.getString(it) }.getOrNull() }.filter { it.isNotBlank() }
+                }.toMap()
+            }.orEmpty(),
             approvalMode = runCatching { ApprovalMode.valueOf(json.optString("approvalMode", "ASK")) }.getOrDefault(ApprovalMode.ASK),
             approvalReviewerId = json.optString("approvalReviewerId").takeIf { it.isNotBlank() },
             searchAppsEnabled = json.optBoolean("searchAppsEnabled", true),
@@ -36,6 +42,7 @@ internal object CapabilitySettingsJson {
             alarmEnabled = json.optBoolean("alarmEnabled", true),
             calendarEnabled = json.optBoolean("calendarEnabled", true),
             commandLineEnabled = json.optBoolean("commandLineEnabled", true),
+            screenSettleMs = json.optInt("screenSettleMs", 350).coerceIn(0, 8_000),
             skillCreationEnabled = json.optBoolean("skillCreationEnabled", true),
             skillDeletionEnabled = json.optBoolean("skillDeletionEnabled", true),
             enabledCapabilityTypes = if (types == null) CapabilityType.entries.toSet() else
@@ -67,6 +74,7 @@ internal object CapabilitySettingsJson {
             } }))
         .put("approvalModes", JSONObject(settings.approvalModes.mapValues { it.value.name }))
         .put("approvalReviewers", JSONObject(settings.approvalReviewers))
+        .put("approvalGrants", JSONObject(settings.approvalGrants.mapValues { JSONArray(it.value) }))
         .put("approvalMode", settings.approvalMode.name)
         .put("approvalReviewerId", settings.approvalReviewerId ?: "")
         .put("searchAppsEnabled", settings.searchAppsEnabled)
@@ -74,6 +82,7 @@ internal object CapabilitySettingsJson {
         .put("alarmEnabled", settings.alarmEnabled)
         .put("calendarEnabled", settings.calendarEnabled)
         .put("commandLineEnabled", settings.commandLineEnabled)
+        .put("screenSettleMs", settings.screenSettleMs)
         .put("skillCreationEnabled", settings.skillCreationEnabled)
         .put("skillDeletionEnabled", settings.skillDeletionEnabled)
         .put("enabledCapabilityTypes", JSONArray(settings.enabledCapabilityTypes.map { it.name }))

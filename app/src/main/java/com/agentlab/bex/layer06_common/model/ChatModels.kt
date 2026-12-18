@@ -23,6 +23,8 @@ data class ChatMessage(
     val contextReplacements: Int = 0,
     val cacheUsage: CacheUsage = CacheUsage(),
     val visionReviews: List<VisionReview> = emptyList(),
+    /** 本轮经过的批准环节，用于对话详情复核；不进入模型请求。 */
+    val approvals: List<ApprovalRecord> = emptyList(),
 )
 data class Conversation(
     val id: String = UUID.randomUUID().toString(),
@@ -59,6 +61,10 @@ data class AiSettings(
     val approvalMode: ApprovalMode = ApprovalMode.ASK,
     val approvalModes: Map<String, ApprovalMode> = emptyMap(),
     val approvalReviewers: Map<String, String> = emptyMap(),
+    /** 会话内已批准“以后同类操作不再询问”的操作名，仅对该会话生效。 */
+    val approvalGrants: Map<String, List<String>> = emptyMap(),
+    /** 屏幕动作后等待界面稳定的毫秒数；点击、返回、打开应用后读取节点前生效。 */
+    val screenSettleMs: Int = 350,
     val approvalReviewerId: String? = null,
     val searchAppsEnabled: Boolean = true,
     val openAppsEnabled: Boolean = true,

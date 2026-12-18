@@ -103,7 +103,16 @@ class ExecutionRuntime(
     } }
     fun deleteSavedMemory(id: String) { scope.launch { try { agentRecords?.delete("memory", id) } catch(e: Exception) { ExecutionLog.record(stage="memory-delete", outcome="FAILED", error=e) } } }
     fun cancelSavedTask(conversation: String, id: String) { scope.launch { try { persistentTasks?.cancel(conversation,id) } catch(e: Exception) { ExecutionLog.record(conversation, id, "task-cancel", "FAILED", e) } } }
-    private val confirmationWaiters = mutableMapOf<String, CompletableDeferred<String?>>()
+    private val confirmationWaiters = mutableMapOf<String, CompletableDeferred<ConfirmationResolution?>>()
+    /** 批准结论按轮次累积，正式回答落盘时并入消息；不进入模型请求。 */
+    private val turnApprovals = mutableMapOf<String, MutableList<ApprovalRecord>>()
+    private fun recordApproval(turnId: String?, record: ApprovalRecord) {
+        if (turnId.isNullOrBlank()) return
+        val records = turnApprovals.getOrPut(turnId) { mutableListOf() }
+        if (records.size < 64) records.add(record)
+    }
+    private fun takeApprovals(turnId: String?): List<ApprovalRecord> =
+        if (turnId.isNullOrBlank()) emptyList() else turnApprovals.remove(turnId).orEmpty()
 
     suspend fun requestActionConfirmation(conversationId: String, turnId: String, operation: String,
         fields: Map<String, String>, choices: List<ConfirmationChoice> = emptyList()): String? = withContext(Dispatchers.Main.immediate) {
@@ -119,18 +128,30 @@ class ExecutionRuntime(
         val policy = mutable.value.let { state -> state.settings.forConversation(state.conversations.firstOrNull { it.id == conversationId }) }
         if (choices.size <= 1) {
             if (policy.approvalMode == ApprovalMode.ALLOW) return@withContext choices.firstOrNull()?.id ?: "confirm"
+            // 本对话已记住该操作：直接放行，结论仍然留痕。
+            if (policy.approvalGranted(conversationId, operation)) {
+                recordApproval(turnId, ApprovalRecord(operation, ApprovalOutcome.GRANTED))
+                ExecutionLog.record(conversationId, turnId, "confirmation:$operation", "GRANTED")
+                return@withContext choices.firstOrNull()?.id ?: "confirm"
+            }
             if (policy.approvalMode == ApprovalMode.REVIEW && fields["preview_truncated"] != "true") {
                 val scheduledIntent = agentRecords?.get("tasks", turnId)?.let { org.json.JSONObject(it).optString("question") }
                 val intent = scheduledIntent ?: mutable.value.conversations.first { it.id == conversationId }.messages.lastOrNull { it.role == ChatRole.USER }?.text.orEmpty()
                 val reviewedFields = if (choices.size == 1) fields + ("target" to choices.single().label) else fields
                 val decision = agent.reviewAction(operation, reviewedFields, intent, policy)
                 ExecutionLog.record(conversationId, turnId, "approval-review:$operation", decision)
-                if (decision == "allow") return@withContext choices.firstOrNull()?.id ?: "confirm"
-                if (decision == "deny") throw SecurityException("APPROVAL_REVIEW_DENIED: 审查模型拒绝了此次操作")
+                if (decision == "allow") {
+                    recordApproval(turnId, ApprovalRecord(operation, ApprovalOutcome.REVIEW_ALLOWED))
+                    return@withContext choices.firstOrNull()?.id ?: "confirm"
+                }
+                if (decision == "deny") {
+                    recordApproval(turnId, ApprovalRecord(operation, ApprovalOutcome.REVIEW_DENIED))
+                    throw SecurityException("APPROVAL_REVIEW_DENIED: 审查模型拒绝了此次操作")
+                }
             }
         }
         val request = ActionConfirmation(java.util.UUID.randomUUID().toString(), conversationId, turnId, operation, fields, choices)
-        val answer = CompletableDeferred<String?>()
+        val answer = CompletableDeferred<ConfirmationResolution?>()
         confirmationWaiters[request.id] = answer
         mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations + (conversationId to request))
         ExecutionLog.record(conversationId, turnId, "confirmation:$operation", "WAITING_USER")
@@ -138,9 +159,22 @@ class ExecutionRuntime(
         try {
             overlay = runCatching { approvalOverlay(request) }.getOrNull()
             runCatching { approvalNotice(request) }
-            withTimeoutOrNull(300_000) { answer.await() }.also {
-            ExecutionLog.record(conversationId, turnId, "confirmation:$operation", if (it == null) "USER_DECLINED" else "APPROVED")
-        } } finally {
+            val resolution = withTimeoutOrNull(300_000) { answer.await() }
+            val outcome = when {
+                resolution == null -> ApprovalOutcome.AUTO_DECLINED
+                resolution.choice == null -> if (resolution.automatic) ApprovalOutcome.AUTO_DECLINED else ApprovalOutcome.DECLINED
+                else -> ApprovalOutcome.APPROVED
+            }
+            recordApproval(turnId, ApprovalRecord(operation, outcome))
+            if (resolution?.choice != null && resolution.grantForConversation) grantApproval(conversationId, operation)
+            ExecutionLog.record(conversationId, turnId, "confirmation:$operation", when (outcome) {
+                ApprovalOutcome.APPROVED -> if (resolution?.grantForConversation == true) "APPROVED_GRANTED" else "APPROVED"
+                ApprovalOutcome.DECLINED -> "USER_DECLINED"
+                ApprovalOutcome.AUTO_DECLINED -> "AUTO_DECLINED"
+                else -> outcome.name
+            })
+            resolution?.choice
+        } finally {
             runCatching { overlay?.close() }
             confirmationWaiters.remove(request.id)
             if (mutable.value.confirmations[conversationId]?.id == request.id)
@@ -150,16 +184,44 @@ class ExecutionRuntime(
         }
     }
 
-    fun resolveScreenConfirmation(id: String, choice: String?) {
+    private fun validChoice(request: ActionConfirmation, choice: String?): Boolean =
+        choice == null || request.choices.isEmpty() || request.choices.any { it.id == choice }
+
+    fun resolveScreenConfirmation(id: String, resolution: ConfirmationResolution) {
         val request = mutable.value.confirmations.values.firstOrNull { it.id == id } ?: return
-        if (request.conversationId != screen.state.value?.conversation || (choice != null && request.choices.isNotEmpty() && request.choices.none { it.id == choice })) return
-        if(confirmationWaiters[id]?.complete(choice) == true) mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - request.conversationId)
-    }
-    fun resolveActionConfirmation(id: String, choice: String?) {
-        val request = mutable.value.confirmations[mutable.value.activeId] ?: return
-        if (request.id != id || (choice != null && request.choices.isNotEmpty() && request.choices.none { it.id == choice })) return
-        if (confirmationWaiters[id]?.complete(choice) == true && mutable.value.confirmations[request.conversationId]?.id == id)
+        if (request.conversationId != screen.state.value?.conversation || !validChoice(request, resolution.choice)) return
+        if (confirmationWaiters[id]?.complete(resolution) == true)
             mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - request.conversationId)
+    }
+    fun resolveActionConfirmation(id: String, resolution: ConfirmationResolution) {
+        val request = mutable.value.confirmations[mutable.value.activeId] ?: return
+        if (request.id != id || !validChoice(request, resolution.choice)) return
+        if (confirmationWaiters[id]?.complete(resolution) == true && mutable.value.confirmations[request.conversationId]?.id == id)
+            mutable.value = mutable.value.copy(confirmations = mutable.value.confirmations - request.conversationId)
+    }
+
+    /** 仅记录“同一操作名”，不扩大到整个能力；上限避免设置文件无限增长。 */
+    private fun grantApproval(conversation: String, operation: String) {
+        val current = mutable.value
+        val existing = current.settings.approvalGrants[conversation].orEmpty()
+        if (operation in existing) return
+        saveApprovalSettings(conversation, current.settings.copy(
+            approvalGrants = current.settings.approvalGrants + (conversation to (existing + operation).takeLast(32))))
+    }
+    fun clearApprovalGrants() {
+        val conversation = mutable.value.activeId ?: return
+        val current = mutable.value
+        if (!current.settings.approvalGrants.containsKey(conversation)) return
+        saveApprovalSettings(conversation, current.settings.copy(approvalGrants = current.settings.approvalGrants - conversation))
+    }
+    /** 批准设置先改内存再落盘：本轮后续同类调用立即生效，落盘失败只影响下次启动的记忆。 */
+    private fun saveApprovalSettings(conversation: String, updated: AiSettings) {
+        mutable.value = mutable.value.copy(settings = updated)
+        scope.launch {
+            try { settingsLock.withLock { withContext(Dispatchers.IO) { settingsStore.save(updated) } } }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { ExecutionLog.record(conversation, stage = "approval-settings", outcome = "FAILED", error = e) }
+        }
     }
 
     fun setApprovalMode(mode: ApprovalMode) {
@@ -243,6 +305,12 @@ class ExecutionRuntime(
             } catch(e: CancellationException) { throw e } catch(e: Exception) { ExecutionLog.record(id, stage="conversation-task-cleanup", outcome="FAILED", error=e) }
         }
         liveConversations.remove(id)
+        // 会话级批准设置随会话删除，避免设置文件残留无效记录。
+        if (mutable.value.settings.let { it.approvalModes.containsKey(id) || it.approvalReviewers.containsKey(id) || it.approvalGrants.containsKey(id) })
+            updateCapabilitySetting("approval-cleanup") { settings ->
+                settings.copy(approvalModes = settings.approvalModes - id, approvalReviewers = settings.approvalReviewers - id,
+                    approvalGrants = settings.approvalGrants - id)
+            }
         mutable.value = mutable.value.copy(conversationFailures = mutable.value.conversationFailures - id)
         saveHistory()
     }
@@ -271,6 +339,7 @@ class ExecutionRuntime(
                         themeMode = if (normalized.themeMode != baseline.themeMode) normalized.themeMode else latest.themeMode,
                         approvalModes = if (normalized.approvalModes != baseline.approvalModes) normalized.approvalModes else latest.approvalModes,
                         approvalReviewers = if (normalized.approvalReviewers != baseline.approvalReviewers) normalized.approvalReviewers else latest.approvalReviewers,
+                        approvalGrants = if (normalized.approvalGrants != baseline.approvalGrants) normalized.approvalGrants else latest.approvalGrants,
                         approvalMode = if (normalized.approvalMode != baseline.approvalMode) normalized.approvalMode else latest.approvalMode,
                         approvalReviewerId = if (normalized.approvalReviewerId != baseline.approvalReviewerId) normalized.approvalReviewerId else latest.approvalReviewerId,
                         searchAppsEnabled = if (normalized.searchAppsEnabled != baseline.searchAppsEnabled) normalized.searchAppsEnabled else latest.searchAppsEnabled,
@@ -279,6 +348,8 @@ class ExecutionRuntime(
                         calendarEnabled = if (normalized.calendarEnabled != baseline.calendarEnabled) normalized.calendarEnabled else latest.calendarEnabled,
                         commandLineEnabled = if (normalized.commandLineEnabled != baseline.commandLineEnabled)
                             normalized.commandLineEnabled else latest.commandLineEnabled,
+                        screenSettleMs = if (normalized.screenSettleMs != baseline.screenSettleMs)
+                            normalized.screenSettleMs else latest.screenSettleMs,
                         skillCreationEnabled = if (normalized.skillCreationEnabled != baseline.skillCreationEnabled)
                             normalized.skillCreationEnabled else latest.skillCreationEnabled,
                         skillDeletionEnabled = if (normalized.skillDeletionEnabled != baseline.skillDeletionEnabled)
@@ -376,6 +447,11 @@ class ExecutionRuntime(
 
     fun setCommandLine(enabled: Boolean) {
         updateCapabilitySetting(CapabilitySettingKey.COMMAND_LINE) { latest -> latest.copy(commandLineEnabled = enabled) }
+    }
+    /** 屏幕动作后的界面稳定等待，属于设备差异设置，全局生效。 */
+    fun setScreenSettle(millis: Int) {
+        val value = millis.coerceIn(0, 8_000)
+        updateCapabilitySetting("screen-settle") { latest -> latest.copy(screenSettleMs = value) }
     }
     fun setSkillCreation(enabled: Boolean) {
         updateCapabilitySetting(CapabilitySettingKey.CREATE_SKILL) { latest -> latest.copy(skillCreationEnabled = enabled) }
@@ -715,6 +791,8 @@ class ExecutionRuntime(
             val progress = Channel<AgentProgress>(Channel.CONFLATED)
             val latest = java.util.concurrent.atomic.AtomicReference<AgentProgress?>()
             var lastCheckpoint = 0L
+            // 屏幕任务收尾时用它决定结果卡片是否展示，因此需要本轮最终答复。
+            var settledReply: String? = null
             val renderer = launch {
                 for (update in progress) {
                     if (chat.id in mutable.value.busyIds) mutableLive.value = ChatLiveSnapshot(
@@ -735,7 +813,8 @@ class ExecutionRuntime(
             try {
                 try { persist(mutable.value.conversations) } catch (e: Exception) { throw AiException(ChatFailure.STORAGE) }
                 val reply = agent.reply(chat.messages.filter { it.delivery == MessageDelivery.COMPLETE }, settings, messageId, conversationId = chat.id) { latest.set(it); progress.trySend(it) }
-                    .copy(durationMs = (System.nanoTime() - startedAt) / 1_000_000)
+                    .copy(durationMs = (System.nanoTime() - startedAt) / 1_000_000, approvals = takeApprovals(messageId))
+                settledReply = reply.text
                 renderer.cancelAndJoin()
                 val updated = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + reply) else it }
                 // 完整回答已收到后，保存和状态发布一起完成，停止按钮不会打断落盘。
@@ -766,17 +845,19 @@ class ExecutionRuntime(
                     renderer.join()
                     val partial = latest.get()?.message
                     if (partial != null && mutable.value.conversations.any { it.id == chat.id && it.messages.none { message -> message.id == messageId } }) {
-                        val interrupted = partial.copy(delivery = MessageDelivery.INTERRUPTED, toolExecutions = latest.get()?.tools.orEmpty().map { if (it.active) it.copy(phase = ToolExecutionPhase.CANCELLED) else it })
+                        val interrupted = partial.copy(delivery = MessageDelivery.INTERRUPTED, toolExecutions = latest.get()?.tools.orEmpty().map { if (it.active) it.copy(phase = ToolExecutionPhase.CANCELLED) else it },
+                            approvals = takeApprovals(messageId))
                         mutable.value = mutable.value.copy(conversations = mutable.value.conversations.map { if (it.id == chat.id) it.copy(messages = it.messages + interrupted) else it })
                         checkpoints.remove(chat.id)
                         try { persist(mutable.value.conversations) } catch (e: Exception) { ExecutionLog.record(chat.id, messageId, "checkpoint", "FAILED", e) }
                     }
                     checkpoints.remove(chat.id)
+                    turnApprovals.remove(messageId)
                 }
                 mutableLive.value = mutableLive.value.copy(message = null)
                 mutable.value = mutable.value.copy(busyIds = mutable.value.busyIds - chat.id)
                 replyJobs.remove(chat.id)
-                if (::screen.isInitialized) withContext(NonCancellable) { try { screen.settle(chat.id, messageId) } catch(e: Exception) { ExecutionLog.record(chat.id, stage="screen-settle", outcome="FAILED", error=e) } }
+                if (::screen.isInitialized) withContext(NonCancellable) { try { screen.settle(chat.id, messageId, settledReply) } catch(e: Exception) { ExecutionLog.record(chat.id, stage="screen-settle", outcome="FAILED", error=e) } }
             }
         }
         replyJobs[chat.id] = job

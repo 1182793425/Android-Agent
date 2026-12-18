@@ -37,7 +37,7 @@ class AppLaunchApi(application: Application) : AppLaunchActions {
         launch(service, packageName)
     }
     /** 屏幕任务收尾复用已有应用任务栈；不借助 Shell，也不清空表单与导航。 */
-    suspend fun returnToBex(allowedForeground: Set<String>) = withContext(Dispatchers.Main.immediate) {
+    suspend fun returnToBex(allowedForeground: Set<String>, userInitiated: Boolean = false) = withContext(Dispatchers.Main.immediate) {
         val initiator = com.agentlab.bex.layer05_androidapi.screen.ScreenAccessibilityService.active
             ?: foreground.get()?.takeUnless { it.isFinishing || it.isDestroyed }
             ?: error("RETURN_TO_BEX_NO_ACTIVE_CONTEXT")
@@ -47,10 +47,10 @@ class AppLaunchApi(application: Application) : AppLaunchActions {
             val current = root?.packageName?.toString()
             val inputMethod = android.provider.Settings.Secure.getString(initiator.contentResolver,
                 android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
-            // 用户已离开任务应用时，不抢走其正在使用的其他应用。
-            if (current != null && current != initiator.packageName && current !in allowedForeground && current != inputMethod)
-                return@withContext
             if (current == initiator.packageName) return@withContext
+            // 自动收尾不抢用户正在用的其他应用；用户主动点“返回 BEX”时不再按任务范围拦截。
+            if (!userInitiated && current != null && current !in allowedForeground && current != inputMethod)
+                return@withContext
         } finally {
             root?.recycle()
         }

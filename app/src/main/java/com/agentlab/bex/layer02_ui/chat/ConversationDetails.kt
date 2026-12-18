@@ -42,8 +42,15 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
     }
     val messages = remember(chat.messages, pending.message) { chat.messages + listOfNotNull(pending.message?.takeIf { next -> chat.messages.none { it.id == next.id } }) }
     val labels = listOf(R.string.details_user, R.string.details_assistant, R.string.details_system,
-        R.string.process_thought, R.string.details_tool_arguments, R.string.details_tool_result, R.string.details_web_evidence, R.string.details_context_view, R.string.details_context_projection).map { stringResource(it) }
-    val rows by produceState<List<ContextRow>>(emptyList(), messages, settings, logsTab, labels) {
+        R.string.process_thought, R.string.details_tool_arguments, R.string.details_tool_result, R.string.details_web_evidence, R.string.details_context_view, R.string.details_context_projection, R.string.details_approval).map { stringResource(it) }
+    // 批准结论使用用户语言展示，操作名只在映射缺失时回退。
+    val approvalOutcomes = buildMap { ApprovalOutcome.entries.forEach { put(it, approvalOutcomeText(it)) } }
+    val approvalIntents = buildMap {
+        chat.messages.forEach { message -> message.approvals.forEach { record ->
+            if (record.operation !in this) put(record.operation, confirmationIntent(record.operation))
+        } }
+    }
+    val rows by produceState<List<ContextRow>>(emptyList(), messages, settings, logsTab, labels, approvalOutcomes, approvalIntents) {
         if (!logsTab) value = withContext(Dispatchers.Default) {
             val prompts = mutableSetOf<String>()
             buildList {
@@ -77,6 +84,12 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
                     append(message.id, heading + message.model?.let { " · $it" }.orEmpty(), message.text, false)
                     message.webEvidence.forEachIndexed { index, evidence ->
                         append("${message.id}:web:$index", "${labels[6]} · ${evidence.tool}", evidence.result)
+                    }
+                    message.approvals.forEachIndexed { index, record ->
+                        val outcome = approvalOutcomes[record.outcome] ?: record.outcome.name
+                        val intent = approvalIntents[record.operation] ?: record.operation
+                        append("${message.id}:approval:$index", "${labels[9]} · $intent",
+                            listOf(outcome, record.detail).filter { it.isNotBlank() }.joinToString(" · "), false)
                     }
                 }
             }
@@ -112,6 +125,7 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
                             "persistence" -> R.string.details_stage_save
                             "turn" -> R.string.details_stage_turn
                             "confirmation" -> R.string.details_stage_confirmation
+                            "approval-review" -> R.string.details_stage_review
                             else -> R.string.details_stage_event
                         })
                         val failed = entry.outcome.contains("FAILED") || entry.outcome.contains("TIMED_OUT")
@@ -124,8 +138,13 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
                             "CACHED" -> R.string.details_cached
                             "WAITING_USER" -> R.string.confirm_waiting
                             "APPROVED" -> R.string.confirm_approved
+                            "APPROVED_GRANTED" -> R.string.approval_outcome_approved_granted
+                            "GRANTED" -> R.string.approval_outcome_granted
                             "USER_DECLINED" -> R.string.confirm_declined
-                            "RELEASING" -> R.string.details_stage_cleanup
+                            "AUTO_DECLINED" -> R.string.approval_outcome_auto_declined
+                            "allow" -> R.string.approval_outcome_review_allowed
+                            "deny" -> R.string.approval_outcome_review_denied
+                            "ask" -> R.string.approval_outcome_review_ask
                             else -> R.string.details_stage_event
                         })
                         val turn = entry.turnId?.let { turns[it] }?.let { stringResource(R.string.details_turn_number, it) }.orEmpty()
@@ -157,3 +176,14 @@ internal fun ConversationDetails(chat: Conversation, settings: AiSettings, live:
         }
     }
 }
+
+/** 批准结论只保留可核对的一句话，不展示工具参数原文。 */
+@Composable
+private fun approvalOutcomeText(outcome: ApprovalOutcome): String = stringResource(when (outcome) {
+    ApprovalOutcome.APPROVED -> R.string.approval_outcome_approved
+    ApprovalOutcome.DECLINED -> R.string.approval_outcome_declined
+    ApprovalOutcome.AUTO_DECLINED -> R.string.approval_outcome_auto_declined
+    ApprovalOutcome.GRANTED -> R.string.approval_outcome_granted
+    ApprovalOutcome.REVIEW_ALLOWED -> R.string.approval_outcome_review_allowed
+    ApprovalOutcome.REVIEW_DENIED -> R.string.approval_outcome_review_denied
+})

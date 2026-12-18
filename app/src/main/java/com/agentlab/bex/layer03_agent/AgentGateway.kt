@@ -105,6 +105,8 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
         var protocolCorrections = 0
         var correctionFrames = emptyList<VisionFrame>()
         var protocolFeedback = emptyList<ChatMessage>()
+        // 本轮时间戳只取一次：同一轮内所有请求共用，避免每轮重新取时破坏前缀缓存。
+        val turnNote = AgentPromptBuilder.turnNote()
         // 整轮使用同一消息 ID，增量不会被列表当成新消息反复插入。
         while (currentCoroutineContext().isActive) {
             currentCoroutineContext().ensureActive()
@@ -114,7 +116,8 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 text = "同一操作连续失败两次。本轮停止行动，仅根据实际结果报告尝试、障碍和必要下一步，不编造成功。")) else emptyList()
             val view = tools.contextView(exchanges.toList())
             synchronized(progressLock) { contextReplacements = view.replacements; publish() }
-            val projectionPrompt = if(view.replacements > 0) listOf(ChatMessage(role = ChatRole.SYSTEM, text = com.agentlab.bex.layer03_agent.prompt.ContextProjectionPrompt.note(view.replacements))) else emptyList()
+            val projectionNote = if (view.replacements > 0)
+                com.agentlab.bex.layer03_agent.prompt.ContextProjectionPrompt.note() else ""
             val frames = correctionFrames.ifEmpty { tools.takeVisionFrames() }
             correctionFrames = emptyList()
             if (frames.isNotEmpty()) synchronized(progressLock) {
@@ -125,24 +128,42 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 } }
                 publish()
             }
-            val result = try { connection.complete(AiRequest(prefix + stopPrompt + projectionPrompt + protocolFeedback + messages, settings,
-                tools = if (reportObstacle) emptyList() else tools.definitions, exchanges = view.exchanges, frames = frames,
-                onProgress = { progress -> synchronized(progressLock) {
-                    current = progress
-                    phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.reasoning.isNotEmpty() && progress.text.isEmpty()))
-                        ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
-                    publish()
-                } })).also { reply ->
-                    if (frames.isNotEmpty()) synchronized(progressLock) {
-                        val actual = buildString {
-                            append(reply.text)
-                            reply.toolCalls.forEach { append("\n").append(it.name).append(" ").append(it.arguments) }
-                        }.take(32_000)
-                        visionReviews = visionReviews.map { it.copy(response = ToolInvocationPreview.sanitize(actual, settings, 32_000)) }
-                        publish()
+            // 设备时间整轮只取一次、投影说明是常量文案，两者都拼在最后一条用户消息末尾。
+            // 前缀里任何一个 token 变化都会让整段历史失去服务端缓存，所以不能放进系统提示。
+            val requestMessages = if (messages.isEmpty()) messages else messages.toMutableList().also { list ->
+                val index = list.indexOfLast { it.role == ChatRole.USER }
+                if (index >= 0) {
+                    val tail = buildString {
+                        append("\n\n").append(turnNote)
+                        if (projectionNote.isNotBlank()) append("\n\n").append(projectionNote)
                     }
-                    ProtocolTextGuard.validate(reply.text)
-                } } catch (e: Exception) {
+                    list[index] = list[index].copy(text = list[index].text + tail)
+                }
+            }
+            val result = try {
+                val reply = connection.complete(AiRequest(prefix + stopPrompt + protocolFeedback + requestMessages, settings,
+                    tools = if (reportObstacle) emptyList() else tools.definitions, exchanges = view.exchanges, frames = frames,
+                    onProgress = { progress -> synchronized(progressLock) {
+                        current = progress
+                        phase = if (progress.parts.lastOrNull()?.kind == TraceKind.THINKING || (progress.reasoning.isNotEmpty() && progress.text.isEmpty()))
+                            ConversationPhase.THINKING else if (progress.text.isNotEmpty()) ConversationPhase.RESPONDING else ConversationPhase.WAITING_MODEL
+                        publish()
+                    } }))
+                // 已有结构化调用时剥掉正文里的私有标记；没有调用才是真正的格式错误。
+                val text = ProtocolTextGuard.sanitize(reply.text, reply.toolCalls.isNotEmpty())
+                if (text != reply.text) ExecutionLog.record(conversationId, messageId, "protocol-text", "STRIPPED_MARKERS")
+                val clean = if (text == reply.text) reply else reply.copy(text = text)
+                if (frames.isNotEmpty()) synchronized(progressLock) {
+                    val actual = buildString {
+                        append(clean.text)
+                        clean.toolCalls.forEach { append("\n").append(it.name).append(" ").append(it.arguments) }
+                    }.take(32_000)
+                    visionReviews = visionReviews.map { it.copy(response = ToolInvocationPreview.sanitize(actual, settings, 32_000)) }
+                    publish()
+                }
+                ProtocolTextGuard.validate(clean.text)
+                clean
+            } catch (e: Exception) {
                     if (frames.isNotEmpty()) synchronized(progressLock) {
                         visionReviews = visionReviews.map { it.copy(failure = (e as? AiException)?.failure?.name ?: e.javaClass.simpleName) }
                         publish()
@@ -163,7 +184,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                         val text = protocolFallbackMessage(settings.language)
                         ExecutionLog.record(conversationId, messageId, "protocol-format-recovery", "EXHAUSTED")
                         return@withContext pending.copy(text = text, cacheUsage = cacheUsage, visionReviews = visionReviews,
-                            systemPrompt = (prefix + stopPrompt + projectionPrompt + protocolFeedback).map { it.text },
+                            systemPrompt = (prefix + stopPrompt + protocolFeedback).map { it.text },
                             contextReplacements = contextReplacements, webEvidence = evidence.toList(),
                             toolExchanges = exchanges.map { it.copy(continuation = null) },
                             toolExecutions = synchronized(progressLock) { statuses.values.toList() },
@@ -180,7 +201,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
                 if (current.text != result.text || current.reasoning != result.reasoning.orEmpty())
                     current = AiProgress(result.text, result.reasoning.orEmpty())
             }
-            if (result.toolCalls.isEmpty()) return@withContext pending.copy(visionReviews = visionReviews, cacheUsage = cacheUsage, text = result.text, systemPrompt = (prefix + stopPrompt + projectionPrompt + protocolFeedback).map { it.text }, contextReplacements = contextReplacements,
+            if (result.toolCalls.isEmpty()) return@withContext pending.copy(visionReviews = visionReviews, cacheUsage = cacheUsage, text = result.text, systemPrompt = (prefix + stopPrompt + protocolFeedback).map { it.text }, contextReplacements = contextReplacements,
                 provider = result.provider, model = result.model, webEvidence = evidence.toList(),
                 toolExchanges = exchanges.map { it.copy(continuation = null) }, reasoningText = result.reasoning,
                 toolExecutions = synchronized(progressLock) { statuses.values.toList() }, requestedModel = settings.model,
@@ -214,7 +235,7 @@ class AgentGateway(connections: List<AiConnection>, private val capabilities: Li
             tools.terminalMessage?.let { message ->
                 return@withContext pending.copy(text = message, cacheUsage = cacheUsage, visionReviews = visionReviews,
                     provider = result.provider, model = result.model, requestedModel = settings.model,
-                    systemPrompt = (prefix + stopPrompt + projectionPrompt + protocolFeedback).map { it.text },
+                    systemPrompt = (prefix + stopPrompt + protocolFeedback).map { it.text },
                     contextReplacements = contextReplacements, webEvidence = evidence.toList(),
                     toolExchanges = exchanges.map { it.copy(continuation = null) },
                     toolExecutions = synchronized(progressLock) { statuses.values.toList() },

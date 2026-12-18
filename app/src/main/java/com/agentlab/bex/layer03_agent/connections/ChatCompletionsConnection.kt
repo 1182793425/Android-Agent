@@ -125,8 +125,9 @@ class ChatCompletionsConnection : AiConnection {
         if (toolCalls.isNotEmpty() && request.tools.isEmpty()) throw AiException(ChatFailure.RESPONSE)
         val text = message.optString("content").takeUnless { it == "null" }.orEmpty()
         if (text.isBlank() && toolCalls.isEmpty()) throw AiException(ChatFailure.RESPONSE)
-        ProtocolTextGuard.validate(text)
-        return AiReply(text, profile.providerId, json.optString("model", profile.model), toolCalls,
+        // 上游有时把同一批调用又用私有标记写进正文：有结构化调用时剥掉标记，没有才算格式错误。
+        val safeText = ProtocolTextGuard.sanitize(text, toolCalls.isNotEmpty())
+        return AiReply(safeText, profile.providerId, json.optString("model", profile.model), toolCalls,
             message.optString("reasoning_content").takeIf { it.isNotBlank() && it != "null" },
             cacheUsage = CacheUsageDecoder.read(json, protocol))
     }

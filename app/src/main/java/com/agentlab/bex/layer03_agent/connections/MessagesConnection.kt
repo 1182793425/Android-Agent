@@ -56,8 +56,8 @@ class MessagesConnection : JsonProtocolConnection() {
             (calls.isEmpty() && stop !in setOf("end_turn", "stop_sequence")) || (calls.isNotEmpty() && stop != "tool_use") ||
             (calls.isNotEmpty() && request.tools.isEmpty()) || text.isBlank() && calls.isEmpty())
             throw AiException(ChatFailure.RESPONSE)
-        ProtocolTextGuard.validate(text.toString())
-        return AiReply(text.toString(), profile.providerId, json.optString("model", profile.model), calls,
+        val safeText = ProtocolTextGuard.sanitize(text.toString(), calls.isNotEmpty())
+        return AiReply(safeText, profile.providerId, json.optString("model", profile.model), calls,
             reasoning.toString().takeIf { it.isNotBlank() }, content.toString(), cacheUsage = CacheUsageDecoder.read(json, protocol))
     }
 }
